@@ -387,10 +387,8 @@ def parse_flow_ref(raw_ref: str) -> FlowRef:
 
     # Check nested workflow file path (e.g. [workflow] ./sub.flow.md)
     is_path_like = (
-        target.endswith(".flow.md")
-        or target.endswith(".md")
-        or target.startswith("./")
-        or target.startswith("../")
+        target.endswith((".flow.md", ".md"))
+        or target.startswith(("./", "../"))
         or "/" in target
     )
     if is_path_like:

@@ -144,7 +144,7 @@ def test_parse_agent_coord_rejects_malformed_inputs() -> None:
             parse_agent_coord(bad)
 
 
-def test_builtin_asm_opt_derivative_and_derive_roundtrip(tmp_path: Path) -> None:
+def test_builtin_asm_opt_derivative_and_derive_roundtrip() -> None:
     expected = (
         REPO_ROOT / "recipes" / "derivatives" / "researchboost--asm-opt" / "agpkg.toml"
     ).resolve()

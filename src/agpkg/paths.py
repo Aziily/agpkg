@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from agpkg.errors import RunStateError
+from agpkg.errors import RecipeValidationError, RunStateError
 from agpkg.redaction import (
     collect_sorted_env_secrets,
     redact_secrets,
@@ -80,6 +81,34 @@ def get_cache_dir(agpkg_home: Path | None = None) -> Path:
 def installed_recipes_dir(agpkg_home: Path | None = None) -> Path:
     """Return the user-installed remote/third-party recipes directory under $AGPKG_HOME."""
     return get_agpkg_home(agpkg_home) / "recipes" / "installed"
+
+
+def get_registry_dir(agpkg_home: Path | None = None) -> Path:
+    """Return the user-scoped flow/agent registry directory under $AGPKG_HOME/registry."""
+    return get_agpkg_home(agpkg_home) / "registry"
+
+
+def get_flow_workspace_dir(target_root: Path) -> Path:
+    """Return the project-local fixed registry workspace root (``<target>/.agpkg``)."""
+    raw_target = Path(target_root).expanduser()
+    if raw_target.is_symlink():
+        raise RecipeValidationError(f"Refusing symlinked flow workspace target: {raw_target}")
+    if raw_target.name != ".agpkg" and (raw_target / ".agpkg").is_symlink():
+        raise RecipeValidationError(
+            f"Refusing symlinked flow workspace root: {raw_target / '.agpkg'}"
+        )
+    resolved = raw_target.resolve()
+    if resolved.name == ".agpkg":
+        return resolved
+    candidate = resolved / ".agpkg"
+    if candidate.is_symlink():
+        raise RecipeValidationError(f"Refusing symlinked flow workspace root: {candidate}")
+    return candidate
+
+
+def sha256_bytes(data: bytes) -> str:
+    """Return the lowercase hex SHA-256 digest of ``data``."""
+    return hashlib.sha256(data).hexdigest()
 
 
 def ensure_agpkg_layout(agpkg_home: Path | None = None) -> Path:

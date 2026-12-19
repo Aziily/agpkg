@@ -35,6 +35,15 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_condition": ("agpkg.flow.schema", "parse_condition"),
     "parse_flow_ref": ("agpkg.flow.schema", "parse_flow_ref"),
     "resolve_flow_ref": ("agpkg.flow.schema", "resolve_flow_ref"),
+    "BUILTIN_UPSTREAM_AGENTS": ("agpkg.flow.workspace", "BUILTIN_UPSTREAM_AGENTS"),
+    "VALID_SYNC_DIRECTIONS": ("agpkg.flow.workspace", "VALID_SYNC_DIRECTIONS"),
+    "auto_sync_flow_file_if_workspace": (
+        "agpkg.flow.workspace",
+        "auto_sync_flow_file_if_workspace",
+    ),
+    "build_builtin_catalog": ("agpkg.flow.workspace", "build_builtin_catalog"),
+    "init_flow_workspace": ("agpkg.flow.workspace", "init_flow_workspace"),
+    "sync_flow_workspace": ("agpkg.flow.workspace", "sync_flow_workspace"),
 }
 
 
@@ -49,6 +58,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "AgentStep",
+    "BUILTIN_UPSTREAM_AGENTS",
     "ChainStep",
     "ConditionCombinator",
     "ConditionSpec",
@@ -68,13 +78,18 @@ __all__ = [
     "VALID_HARNESSES",
     "VALID_HOOK_TRIGGERS",
     "VALID_PRIMITIVES",
+    "VALID_SYNC_DIRECTIONS",
     "VALID_TOOL_KINDS",
     "WorkflowStep",
+    "auto_sync_flow_file_if_workspace",
+    "build_builtin_catalog",
     "detect_flow_cycles",
     "format_flow_md",
+    "init_flow_workspace",
     "load_flow_md",
     "parse_condition",
     "parse_flow_md",
     "parse_flow_ref",
     "resolve_flow_ref",
+    "sync_flow_workspace",
 ]

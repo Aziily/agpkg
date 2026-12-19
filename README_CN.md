@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://aziily.github.io/agpkg/">
-    <img src="docs/assets/agpkg-hero-banner.svg" alt="agpkg — 面向编程智能体的隔离运行环境" width="100%" />
+    <img src="docs/assets/agpkg-hero-banner.svg" alt="agpkg — 面向编程智能体的零污染隔离环境" width="100%" />
   </a>
 </p>
 
@@ -8,7 +8,8 @@
   <a href="https://aziily.github.io/agpkg/"><strong>在线文档站</strong></a> ·
   <a href="https://aziily.github.io/agpkg/#launch-demo"><strong>38 秒演示</strong></a> ·
   <a href="#快速开始"><strong>快速开始</strong></a> ·
-  <a href="#基准测试"><strong>270 轮基准测试</strong></a> ·
+  <a href="#已集成上游代理"><strong>已集成上游代理</strong></a> ·
+  <a href="#与官方方案对比"><strong>与官方方案对比</strong></a> ·
   <a href="docs/ARCHITECTURE.md"><strong>系统架构</strong></a> ·
   <a href="docs/PRIOR_ART.md"><strong>相关工作</strong></a> ·
   <a href="README.md"><strong>English</strong></a>
@@ -18,13 +19,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0F172A.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-009B72.svg?style=flat-square" alt="Python 3.11+" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-4F46E5.svg?style=flat-square" alt="Platforms: Linux | macOS" /></a>
-  <a href="docs/benchmarks/BENCHMARKS.md"><img src="https://img.shields.io/badge/Benchmarks-270%20Live%20Runs-059669.svg?style=flat-square" alt="Benchmarks: 270 Live Runs" /></a>
+  <a href="#已集成上游代理"><img src="https://img.shields.io/badge/Upstreams-6%20Pinned%20Agents-059669.svg?style=flat-square" alt="Upstreams: 6 Pinned Agents" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Host%20Dotfiles-0%20Edits-334155.svg?style=flat-square" alt="Host Dotfiles: 0 Edits" /></a>
 </p>
 
-**隔离每个专业代理，组合可验证流水线。**
+**零污染上下文与环境隔离，可组合 `FLOW.md` 多代理流水线。**
 
-- **零污染隔离子代理：** 每个专业包安装在 `$AGPKG_HOME` 下，通过 40 位 Git SHA（`upstream.lock`）锁定版本，拥有独立 `.venv` 与运行级 MCP 配置；经现有工具原生子代理（`claude`、`codex`、`dsh`、`agy`）在独立临时 Git 工作树中运行，由宿主机 `O_NOFOLLOW` SHA-256 门禁独立验收后再 `agpkg apply`。
+- **主会话零额外负担：** 每个专业代理安装在 `$AGPKG_HOME` 下，以 40 位 Git SHA（`upstream.lock`）锁定版本，配备独立 `.venv` 与运行级 MCP；经原生子代理（`claude`、`codex`、`dsh`、`agy`）在独立临时 Git 工作树中执行，由宿主机 `O_NOFOLLOW` SHA-256 门禁独立验收，`agpkg apply` 之前对宿主工作区与全局配置文件 **0 改动**。
 - **可组合 `FLOW.md` 流水线：** 在同一临时工作树上串联 `[agent]`、`[workflow]` 与确定性 `[tool]`（`loop` / `hook` / `gate::*`）原语，自带 Git 检查点与自动回滚——无后台守护进程，不自研 LLM 循环。
 
 <p align="center">
@@ -46,7 +47,7 @@
 ```bash
 uv tool install git+https://github.com/Aziily/agpkg.git
 agpkg quickstart --target . --harness auto --json
-agpkg run deep-code-review --target . --task "审查鉴权逻辑"
+agpkg run agentless --target . --task "修复边界条件缺陷"
 agpkg apply <run_id> --branch feat/verified-change   # 建议先用 --check 预检补丁
 ```
 
@@ -64,13 +65,24 @@ agpkg apply <run_id> --branch feat/verified-change   # 建议先用 --check 预�
 4. 在宿主机执行 `agpkg verify <run_id> --json` 汇报校验结论，最后执行 `agpkg finish <run_id> --cleanup --json` 清理运行目录。
 ```
 
+### 固定工作区目录与 Markdown ↔ WebUI 双向同步
+
+`agpkg quickstart` 会在项目内初始化固定的 `.agpkg/` 目录。开发者或主代理可在 `custom/markdown/` 编写 `.flow.md` 流水线，并在 `custom/webui/*.html` 中以可视化画布查看或编辑，通过 `agpkg flow sync` 实现双向同步：
+
+```text
+.agpkg/
+├── built-in/                  # 6 个已集成上游专业代理的锁定目录
+├── custom/markdown/*.flow.md  # 开发者或主代理编写的 Markdown 流水线
+└── custom/webui/*.html        # ⇄ 可视化 Draw.io HTML 画布，由 `agpkg flow sync` 双向同步
+```
+
 <details>
-<summary><strong>更多用法</strong> — <code>FLOW.md</code> 流水线、模型路由、原生引擎、配方派生与全部 12 个内置包</summary>
+<summary><strong>更多用法</strong> — <code>FLOW.md</code> 双向同步与运行、模型路由、原生引擎、谱系派生与内置辅助原语</summary>
 
 ```bash
-# 多阶段 FLOW.md 运行与离线 Draw.io HTML 渲染
+# Markdown <-> WebUI 双向同步与多阶段 FLOW.md 执行
+agpkg flow sync --target . --direction auto --json
 agpkg flow run flows/dev-ship-loop.flow.md --target . --task "完成功能实现并验证"
-agpkg flow render flows/dev-ship-loop.flow.md -o dev-ship-loop.html
 
 # 无明文密钥的模型路由 Profile（只保存环境变量名）
 agpkg profile add live-flash --provider openai-compatible \
@@ -85,55 +97,58 @@ agpkg derive optimize::dagroup-pku::researchboost::main --branch my-domain --ove
 agpkg lineage --json && agpkg sync-check --strict --json
 ```
 
-**内置包目录（11 个配方 + 1 个环境级 MCP 工具包）：** `brainstorm`（只读规划）、`coder`（冻结测试下编码）、`debugger`（根因定位修复）、`verifier`（独立只读验收与 `FLOW.md` 裁判）、`deep-code-review`（三角色分诊/审查/修复）、`agentless`（`OpenAutoCoder/Agentless`）、`researchboost`（`DAGroup-PKU/ResearchBoost-Agent`）、`researchboost::asm-opt`（`optimize::local::researchboost::asm-opt`，AVX2/NEON 派生叠加层）、`nanolize`（`NVlabs/nanolize`）、`openevolve`（`codelion/openevolve`）、`trailofbits-skills`（`trailofbits/skills`，9 张只读安全技能卡）以及 `serena`（`oraios/serena`，21 工具 Pyright LSP MCP 包）。
+**内置组合辅助原语（供 `FLOW.md` 编排使用）：** `brainstorm`、`coder`、`debugger`、`verifier`、`deep-code-review`，以及面向 SIMD 的派生叠加层 `researchboost::asm-opt`（`optimize::local::researchboost::asm-opt`）。
 
-**CLI 命令速览：** `install`/`uninstall`/`env`/`status` · `quickstart`/`run`/`apply` · `flow run|render|decompile` · `playbook`/`roles`/`recipe`/`derive`/`lineage`/`sync-check`/`rebase` · `project init`/`sync`/`profile` · `prepare`/`mount`/`freeze`/`exec`/`verify`/`inspect-run`/`finish`/`bridge`/`wrap`。
+**CLI 命令速览：** `install`/`uninstall`/`env`/`status` · `quickstart`/`run`/`apply` · `flow run|sync|render|decompile` · `playbook`/`roles`/`recipe`/`derive`/`lineage`/`sync-check`/`rebase` · `project init`/`sync`/`profile` · `prepare`/`mount`/`freeze`/`exec`/`verify`/`inspect-run`/`finish`/`bridge`/`wrap`。
 
 </details>
 
 ---
 
-## 基准测试
+## 已集成上游代理
 
-<p align="center">
-  <img src="docs/benchmarks/figures/05_skill_vs_subagent.svg" alt="270 轮实测：8/8 Table-1 四方案对比与 300s 超时敏感性恢复" width="100%" />
-</p>
+以下 6 个上游专业代理均在 `$AGPKG_HOME` 内以 40 位 Git SHA（`upstream.lock`）锁定并隔离运行：
 
-基于 `deepseek-flash` 完成 **270 轮实测**（`257` 轮核心 + `13` 轮补充）及 `3` 次原生冒烟验证：
+| 上游仓库（`owner/repo`） | CLI 名称 | 领域 | 锁定 SHA | 核心能力 |
+|---|---|---|---|---|
+| [`NVlabs/nanolize`](https://github.com/NVlabs/nanolize) | `nanolize` | Optimize | `7924214e` | 四角色保能力代码库精简（51 个 MCP 严格限于临时工作树） |
+| [`DAGroup-PKU/ResearchBoost-Agent`](https://github.com/DAGroup-PKU/ResearchBoost-Agent) | `researchboost` | Optimize | `f55512ba` | 迭代式数值内核性能优化（含 `asm-opt` SIMD 派生层） |
+| [`codelion/openevolve`](https://github.com/codelion/openevolve) | `openevolve` | Optimize | `a183518d` | MAP-Elites 进化优化引擎（`--engine native`，冻结 `evaluator.py`） |
+| [`OpenAutoCoder/Agentless`](https://github.com/OpenAutoCoder/Agentless) | `agentless` | Build | `5ce5888b` | 三阶段缺陷定位、精准修复与回归验证 |
+| [`trailofbits/skills`](https://github.com/trailofbits/skills) | `trailofbits-skills` | Verify | `c8b88217` | 9 张只读安全审计技能卡，跨 4 端工具统一编译 |
+| [`oraios/serena`](https://github.com/oraios/serena) | `serena` | Code-Nav | `09b14b9b` | 21 工具 Pyright LSP 语义重构工具包（隔离 `SERENA_HOME`） |
 
-- **8/8 Table-1 四方案对照（`NVlabs/nanolize`）：** `agpkg` 实现 **`−52.0%`** 中位精简（`8/8` 通过）、**`14.7k`** 主会话峰值（较官方降 `89.0%`）、校验前 **`0`** 原仓改动——对比 `nano-coding` Skill v1.1（`−22.1%`、`84.7k` 峰值、`82` 次原仓改动）与官方 51-MCP 插件（`−45.5%`、`133.4k` 峰值、总消耗 `2.75M` vs `1.43M`）。
-- **6 大上游对照 + `300s` 敏感性：** **`0/31`** 校验前原仓改动、**`0`** 残留文件（官方 `30` / Direct `17`）与 **`0`** 主会话 MCP 膨胀（官方 `83`）；`ResearchBoost` 实现 **`473.4×`** 中位（**`394.7×`** 几何平均）加速（`6/6`），`OpenEvolve` 获 `70.91` 分（`18.7×`，主会话 `0` 增长）；放宽至 `300s` 后 **`4/4`** 先前超时全部恢复：`Agentless` `6/6`、`Serena` `4/4`（`123` LSP）、`trailofbits` `0.897` 微平均 F1。
-- **`FLOW.md` Part C（`N=4`，`~24k` Token 多模块服务）：** 三阶段 `安全 -> 加速 -> 精简` 在 **`3/4`** 服务上胜出，产出代码达 **`3.15×`** 中位（**`1.57×`** 几何平均 / `1.45×` 均值）加速（`170.2×` vs `54.1×`），主会话峰值降 `42.3%`（`18.7k` vs `32.5k`），校验前 **`0`** 原仓改动（Direct 为 `67`）。
-
-> *范围与权衡说明：* 主评测采用单一模型（`deepseek-flash`）、每次 LLM 提示 `N=1`（内核运行时采用 `10w+100r` 空闲 CPU 计测）；`OpenEvolve`（`N=3`）与 `FLOW.md` Part C（`N=4`）为小样本概念验证；`nano-coding` Skill 面向轻量日常/绿地开发；`trailofbits` `300s` 恢复在 `repo4` 有 `1` 例诱饵误报；此外在部分任务上 `agpkg` 总 Token 消耗高于无插件的 Direct 直接提示（`1.4×–3.0×`）。
-
-前往 **[在线文档站交互式评测面板](https://aziily.github.io/agpkg/#benchmarks)** 或阅读 **[完整 270 轮评测报告](docs/benchmarks/BENCHMARKS.md)**（[核心数据 JSON](docs/benchmarks/benchmark_results_20261218.json) · [补充数据 JSON](docs/benchmarks/benchmark_addendum_20261219.json)）。
+> 希望 `agpkg` 集成新的开源专业代理？欢迎直接 **[提交代理集成需求 ↗](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)**（无需自己提 PR），或按 [CONTRIBUTING.md](CONTRIBUTING.md) 提交声明式 `export` PR。
 
 ---
 
-## 文档导航
+## 与官方方案对比
+
+<p align="center">
+  <img src="docs/benchmarks/figures/05_skill_vs_subagent.svg" alt="8/8 Table-1 四方案对比（官方插件 vs Skill vs Direct vs agpkg）与 300s 超时敏感性恢复" width="100%" />
+</p>
+
+- **8/8 Table-1 四方案对照（`NVlabs/nanolize`）：** `agpkg` 实现 **`−52.0%`** 中位精简（`8/8` 通过）、**`14.7k`** 主会话峰值（较官方降 `89.0%`）、校验前 **`0`** 原仓改动——对比 `nano-coding` Skill v1.1（`−22.1%`、`84.7k` 峰值、`82` 次原仓改动）与官方 51-MCP 插件（`−45.5%`、`133.4k` 峰值、总消耗 `2.75M` vs `1.43M`）。
+- **6 大上游对照 + `300s` 敏感性：** **`0/31`** 校验前原仓改动、**`0`** 残留文件（官方 `30` / Direct `17`）与 **`0`** 主会话 MCP 膨胀（官方 `83`）；`DAGroup-PKU/ResearchBoost-Agent` 实现 **`473.4×`** 中位（**`394.7×`** 几何平均）加速（`6/6`），`codelion/openevolve` 获 `70.91` 分（`18.7×`，主会话 `0` 增长）；放宽至 `300s` 后 **`4/4`** 先前超时全部恢复：`OpenAutoCoder/Agentless` `6/6`、`oraios/serena` `4/4`（`123` LSP）、`trailofbits/skills` `0.897` 微平均 F1。
+- **`FLOW.md` Part C（`N=4`，`~24k` Token 多模块服务）：** 三阶段 `安全 -> 加速 -> 精简` 在 **`3/4`** 服务上胜出，产出代码达 **`3.15×`** 中位（**`1.57×`** 几何平均 / `1.45×` 均值）加速（`170.2×` vs `54.1×`），主会话峰值降 `42.3%`（`18.7k` vs `32.5k`），校验前 **`0`** 原仓改动（Direct 为 `67`）。
+
+> *评测数据与权衡说明：* 基于 `deepseek-flash` 实测（`257` 轮核心 + `13` 轮补充 + `3` 次原生冒烟；每次 LLM 提示 `N=1`，内核运行采用 `10w+100r` 空闲 CPU 计测；`OpenEvolve` `N=3` 与 `FLOW.md` Part C `N=4` 为小样本）。`nano-coding` Skill 面向轻量日常/绿地开发；`trailofbits/skills` `300s` 恢复在 `repo4` 有 `1` 例诱饵误报；部分任务上 `agpkg` 总 Token 消耗高于无插件 Direct 直接提示（`1.4×–3.0×`）。前往 **[在线交互对比面板](https://aziily.github.io/agpkg/#benchmarks)** 或阅读 **[完整评测报告](docs/benchmarks/BENCHMARKS.md)**（[核心数据 JSON](docs/benchmarks/benchmark_results_20261218.json) · [补充数据 JSON](docs/benchmarks/benchmark_addendum_20261219.json)）。
+
+---
+
+## 文档导航与参与贡献
 
 | 文档 | 说明 |
 |---|---|
-| [在线文档与 Studio](https://aziily.github.io/agpkg/) | 38 秒实机演示、交互式基准对比面板与 `FLOW.md` 编排视图 |
-| [270 轮基准评测报告](docs/benchmarks/BENCHMARKS.md) | 6 大上游公平三方明细、100 次内核计测、`FLOW.md` 与统计口径说明 |
-| [系统架构与安全边界](docs/ARCHITECTURE.md) | `$AGPKG_HOME` 隔离、临时工作树沙盒与宿主机 SHA-256 门禁（[SECURITY.md](SECURITY.md)） |
-| [相关工作与差异定位](docs/PRIOR_ART.md) | 与 `microsoft/apm`、工作树工具及工作流 DSL 的客观对比 |
-| [快速上手与适配器指南](QUICKSTART.md) | 4 端工具配置细节与适配器接口契约（[docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md)） |
-| [路线图与更新日志](docs/ROADMAP.md) | `v0.2.x` 规划（`Cursor`/`OpenCode` 适配器、MCP 注册表）与 [CHANGELOG.md](CHANGELOG.md) |
-| [贡献指南与本地开发](CONTRIBUTING.md) | 四轨道协作规范（`bug`、`fix`、`feat`、`export`）与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
-| [English README](README.md) | 英文主文档 |
+| [在线文档与 Studio](https://aziily.github.io/agpkg/) · [评测报告](docs/benchmarks/BENCHMARKS.md) | 38 秒演示、官方方案交互对比、`FLOW.md` 编排视图与完整数据 |
+| [系统架构与安全边界](docs/ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) | `$AGPKG_HOME` 隔离、`.agpkg/` 双向同步、临时工作树沙盒与 SHA-256 门禁 |
+| [相关工作](docs/PRIOR_ART.md) · [快速上手与适配器](QUICKSTART.md) | 与 `microsoft/apm`/工作树对比、4 端工具配置（[ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md)） |
+| [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [English](README.md) | 版本规划、[CHANGELOG.md](CHANGELOG.md)、四轨道协作与 [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 
----
-
-## 参与贡献与开源协议
-
-Issue 与 PR 按 `bug`、`fix`、`feat`、`export` 四条轨道管理，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+Issue 与 PR 按 `bug`、`fix`、`feat`、`export` 四条轨道管理（支持直接提交免 PR 的 [代理集成需求](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)），详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
 ```bash
-uv sync --dev && uv run ruff check .
-uv run pytest -m "not live_llm and not docker_cleanroom" -q
-python3 -m http.server 8000 --directory site   # 本地预览文档站与 38 秒演示视频
+uv sync --dev && uv run ruff check . && uv run pytest -m "not live_llm and not docker_cleanroom" -q
 ```
 
 基于 [MIT 协议](LICENSE) 开源。

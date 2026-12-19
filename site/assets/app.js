@@ -140,7 +140,7 @@
   if (mobileMenuBtn && mobileDrawer) {
     mobileMenuBtn.addEventListener("click", () => setDrawerOpen(!mobileDrawer.classList.contains("open")));
     $$(".mobile-nav-link", mobileDrawer).forEach((l) => l.addEventListener("click", () => setDrawerOpen(false)));
-    window.addEventListener("resize", () => { if (window.innerWidth > 880) setDrawerOpen(false); });
+    window.addEventListener("resize", () => { if (window.innerWidth > 1100) setDrawerOpen(false); });
   }
 
   // Truthful Copy Buttons
@@ -290,7 +290,7 @@
         <path id="${uid}-outbound" d="M 218 168 C 308 118, 374 118, 444 166" stroke="url(#${uid}-outGrad)" stroke-width="2.6" stroke-linecap="round" opacity="0.88"/>
         <path d="M 218 168 C 308 118, 374 118, 444 166" stroke="url(#${uid}-outGrad)" stroke-width="8" stroke-linecap="round" opacity="0.14"/>
 
-        <path id="${uid}-return" d="M 476 314 C 452 362, 368 402, 288 408" stroke="url(#${uid}-retGrad)" stroke-width="2.5" stroke-dasharray="6 5" class="${noAnim ? "" : "anim-dash"}" opacity="0.90"/>
+        <path id="${uid}-return" d="M 434 314 C 384 326, 344 358, 288 386" stroke="url(#${uid}-retGrad)" stroke-width="2.5" stroke-dasharray="6 5" class="${noAnim ? "" : "anim-dash"}" opacity="0.90"/>
         <path id="${uid}-toPatch" d="M 288 408 H 384" stroke="#10B981" stroke-width="2.4" opacity="0.82"/>
 
         <!-- =======================================================
@@ -440,8 +440,8 @@
              ======================================================= -->
         <circle r="5.5" fill="#6366F1" filter="url(#${uid}-glow)" ${noAnim ? 'cx="349" cy="122"' : ""}>${motionOut1}</circle>
         <circle r="4" fill="#38BDF8" filter="url(#${uid}-glow)" ${noAnim ? 'cx="286" cy="134"' : ""}>${motionOut2}</circle>
-        <circle r="5.2" fill="#10B981" filter="url(#${uid}-glow)" ${noAnim ? 'cx="396" cy="368"' : ""}>${motionRet1}</circle>
-        <circle r="3.6" fill="#26D9A3" filter="url(#${uid}-glow)" ${noAnim ? 'cx="332" cy="400"' : ""}>${motionRet2}</circle>
+        <circle r="5.2" fill="#10B981" filter="url(#${uid}-glow)" ${noAnim ? 'cx="362" cy="346"' : ""}>${motionRet1}</circle>
+        <circle r="3.6" fill="#26D9A3" filter="url(#${uid}-glow)" ${noAnim ? 'cx="318" cy="372"' : ""}>${motionRet2}</circle>
         <circle r="4" fill="#10B981" filter="url(#${uid}-glow)" ${noAnim ? 'cx="336" cy="408"' : ""}>${motionPatch}</circle>
       </svg>
     `;
@@ -450,6 +450,45 @@
     const resEl = $("#heroSpecResult");
     if (metaEl) metaEl.textContent = s.meta;
     if (resEl) resEl.textContent = s.result;
+
+    // Mobile-native stacked architecture diagram (<=600px, >=13px typography)
+    const mobHost = $("#heroMobileStack");
+    if (mobHost) {
+      mobHost.innerHTML = `
+        <div class="hm-card">
+          <div class="hm-head">
+            <span class="hm-title"><span class="t-dot is-emerald"></span>Host Session</span>
+            <span class="hm-pill mono">${esc(s.hostPeak)} PEAK · FLAT CTX</span>
+          </div>
+          <div class="hm-chips mono">
+            <span class="hm-chip is-verify">0 MCP tools</span>
+            <span class="hm-chip">0 host edits</span>
+          </div>
+        </div>
+        <div class="hm-membrane mono">ISOLATION MEMBRANE · prepare --freeze ↓</div>
+        <div class="hm-card is-pod">
+          <div class="hm-head">
+            <span class="hm-title">${esc(s.label)} · Ephemeral Pod</span>
+            <span class="hm-pill is-indigo mono">git-worktree</span>
+          </div>
+          <div class="hm-chips mono">
+            ${s.roles.map((r) => `<span class="hm-chip">${esc(r)}</span>`).join("")}
+            <span class="hm-chip is-amber">FROZEN tests/ · SHA-256</span>
+          </div>
+        </div>
+        <div class="hm-card is-gate">
+          <div class="hm-head">
+            <span class="hm-title">Host Gate · agpkg verify</span>
+            <span class="hm-pill mono">PASS · 0 TAMPER</span>
+          </div>
+          <div class="hm-diff-list mono">
+            ${s.diffLines.map((line) => `
+              <div class="hm-diff-line ${line.startsWith("−") ? "is-del" : line.startsWith("+") ? "is-add" : ""}">${esc(line)}</div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
   }
 
   function setHeroSpec(specKey) {
@@ -465,18 +504,12 @@
   }
 
   const heroStageCol = $("#heroStageCol");
-  const heroCycleBadge = $("#heroCycleBadge");
   const heroCycle = createAmbientCycle({
     intervalMs: 4500,
     container: heroStageCol,
     onStep: () => {
       const idx = HERO_SPEC_ORDER.indexOf(activeHeroSpec);
       setHeroSpec(HERO_SPEC_ORDER[(idx + 1) % HERO_SPEC_ORDER.length]);
-    },
-    onPauseChange: (paused, isReduced) => {
-      if (!heroCycleBadge) return;
-      const lbl = heroCycleBadge.querySelector("span:last-child");
-      if (lbl) lbl.textContent = isReduced ? "Static preview" : paused ? "Paused · inspecting" : "Auto-cycling";
     },
   });
 
@@ -491,8 +524,12 @@
   restartPillProgress($("#heroSpecPills"));
 
   // =========================================================================
-  // 3. VISIBLE EMBEDDED 38s CINEMA WINDOW + CHAPTER JUMP PILLS
+  // 3. COLLAPSED FLOATING 38s DEMO VIDEO MODAL + 5 CHAPTER JUMP PILLS
   // =========================================================================
+  const demoModal = $("#demoModal");
+  const closeDemoModalBtn = $("#closeDemoModalBtn");
+  const heroWatchBtn = $("#heroWatchCinemaLink");
+  const footerWatchLink = $("#footerWatchDemoLink");
   const launchVideo = $("#launchVideo");
   const playOverlay = $("#cinemaPlayOverlay");
   const chapterPills = $$(".chapter-pill", $("#cinemaChapters") || document);
@@ -507,6 +544,52 @@
     const p = launchVideo.play();
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
+
+  function openDemoModal() {
+    if (!demoModal) return;
+    setDrawerOpen(false);
+    const sm = $("#searchModal");
+    if (sm) sm.classList.remove("open");
+    demoModal.classList.add("open");
+    document.body.classList.add("modal-open");
+    if (closeDemoModalBtn) setTimeout(() => closeDemoModalBtn.focus(), 30);
+  }
+
+  function closeDemoModal() {
+    if (!demoModal || !demoModal.classList.contains("open")) return;
+    if (launchVideo) {
+      try { launchVideo.pause(); } catch {}
+    }
+    demoModal.classList.remove("open");
+    document.body.classList.remove("modal-open");
+    if (location.hash === "#launch-demo" && history.replaceState) {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+    }
+  }
+
+  if (heroWatchBtn) {
+    heroWatchBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      openDemoModal();
+    });
+  }
+  if (footerWatchLink) {
+    footerWatchLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      openDemoModal();
+    });
+  }
+  if (closeDemoModalBtn) closeDemoModalBtn.addEventListener("click", closeDemoModal);
+  if (demoModal) {
+    demoModal.addEventListener("click", (e) => {
+      if (e.target === demoModal) closeDemoModal();
+    });
+  }
+  const checkLaunchDemoHash = () => {
+    if (location.hash === "#launch-demo") openDemoModal();
+  };
+  window.addEventListener("hashchange", checkLaunchDemoHash);
+  checkLaunchDemoHash();
 
   if (playOverlay && launchVideo) {
     playOverlay.addEventListener("click", () => startCinemaAt());
@@ -542,7 +625,7 @@
   // --- Bento Tile 1: $AGPKG_HOME Lifecycle Capsule (Provision -> Run -> Teardown) ---
   const CAPSULE_PHASES = [
     {
-      label: "01 · PROVISION WORKTREE",
+      label: "Provision worktree",
       pillClass: "is-indigo",
       op: "0.94",
       lift: "-5",
@@ -553,7 +636,7 @@
       running: false,
     },
     {
-      label: "02 · ISOLATED EXECUTION",
+      label: "Isolated execution",
       pillClass: "",
       op: "1",
       lift: "0",
@@ -564,7 +647,7 @@
       running: true,
     },
     {
-      label: "03 · TEARDOWN CLEAN",
+      label: "Clean teardown",
       pillClass: "",
       op: "0.18",
       lift: "-18",
@@ -1271,9 +1354,100 @@
   restartPillProgress($("#arenaCompareTabs"));
 
   // =========================================================================
-  // 6. CHAPTER 4 · INTERACTIVE VISUAL BENCHMARKS
-  //    (Efficiency Quadrant · 8-Repo Lollipop · 300s Recovery · 6-Axis Radar)
+  // 6. CHAPTER 4 · COMPARISON WITH OFFICIAL (NATIVE GROUPED BAR CHARTS)
+  //    + SECONDARY DEEP-DIVES (QUADRANT · LOLLIPOP · FLOW FRONTIER · 300s · RADAR)
   // =========================================================================
+  const OC_LIST = DATA.officialComparison || [];
+  let activeOcId = (OC_LIST[0] && OC_LIST[0].id) || "nanolize";
+
+  function buildOfficialCompareTabs() {
+    const tabHost = $("#ocUpstreamTabs");
+    if (!tabHost || !OC_LIST.length) return;
+    tabHost.innerHTML = OC_LIST.map((item) => {
+      const on = item.id === activeOcId;
+      return `
+        <button class="seg-pill ${on ? "active" : ""}" data-oc-id="${esc(item.id)}" role="tab" aria-selected="${on ? "true" : "false"}" type="button">
+          <span>${esc(item.shortTab)}</span>
+          <span class="pill-progress" aria-hidden="true"></span>
+        </button>
+      `;
+    }).join("");
+
+    $$("[data-oc-id]", tabHost).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setOfficialCompare(btn.getAttribute("data-oc-id"));
+        if (ocCycle) ocCycle.reset();
+      });
+    });
+  }
+
+  function renderOfficialComparison() {
+    const item = OC_LIST.find((x) => x.id === activeOcId) || OC_LIST[0];
+    const grid = $("#ocMetricsGrid");
+    const titleEl = $("#ocRepoTitle");
+    const scopeEl = $("#ocScopePill");
+    const takeawayEl = $("#ocTakeawayText");
+    if (!item || !grid) return;
+
+    if (titleEl) titleEl.textContent = item.repo;
+    if (scopeEl) scopeEl.textContent = item.scope;
+    if (takeawayEl) takeawayEl.textContent = item.takeaway;
+
+    grid.innerHTML = item.metrics.map((m) => `
+      <div class="oc-metric-panel">
+        <div class="oc-metric-head">
+          <span class="oc-metric-title">${esc(m.title)}</span>
+          <span class="oc-metric-cue mono">${esc(m.cue)}</span>
+        </div>
+        <div class="oc-bar-list">
+          ${m.rows.map((r, idx) => {
+            const pct = m.max > 0 ? Math.min(100, Math.max(4, (r.val / m.max) * 100)) : 0;
+            const isAg = r.tone === "agpkg";
+            const delayMs = idx * 45;
+            return `
+              <div class="oc-bar-row ${isAg ? "is-agpkg" : ""}">
+                <div class="oc-bar-meta">
+                  <span class="oc-arm-name">${esc(r.arm)}</span>
+                  <span class="oc-bar-val mono">${esc(r.label)}<span class="oc-bar-sub">${esc(r.sub)}</span></span>
+                </div>
+                <div class="oc-bar-track-wrap">
+                  ${r.val === 0
+                    ? `<span class="oc-zero-pill mono ${isAg ? "" : "is-neutral"}">${esc(r.zeroBadge || "0")}</span><span class="oc-zero-note mono">${isAg ? "isolated · zero leakage" : esc(r.sub)}</span>`
+                    : `<div class="oc-bar-track"><div class="oc-bar-fill tone-${esc(r.tone)}" style="width:${pct.toFixed(1)}%;animation-delay:${delayMs}ms;"></div></div>`}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function setOfficialCompare(id) {
+    activeOcId = id;
+    $$("[data-oc-id]", $("#ocUpstreamTabs") || document).forEach((b) => {
+      const on = b.getAttribute("data-oc-id") === id;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    renderOfficialComparison();
+    restartPillProgress($("#ocUpstreamTabs"));
+  }
+
+  buildOfficialCompareTabs();
+  renderOfficialComparison();
+  restartPillProgress($("#ocUpstreamTabs"));
+
+  const ocCycle = createAmbientCycle({
+    intervalMs: 5000,
+    container: $("#officialCompareCard"),
+    onStep: () => {
+      if (!OC_LIST.length) return;
+      const idx = OC_LIST.findIndex((x) => x.id === activeOcId);
+      setOfficialCompare(OC_LIST[(idx + 1) % OC_LIST.length].id);
+    },
+  });
+
   const QUADRANT_POINTS = [
     {
       id: "agpkg",
@@ -2062,8 +2236,193 @@
   renderRawTable("overlap8");
 
   // =========================================================================
-  // 7. CHAPTER 5 · LUMINOUS ARCHITECTURE BLUEPRINT & SYNCHRONIZED FLOW STUDIO
+  // 7. CHAPTER 5 · FLOW.MD BIDIRECTIONAL SYNC + LUMINOUS ARCHITECTURE BLUEPRINT
   // =========================================================================
+  const SYNC_STEPS = [
+    {
+      id: "plan",
+      num: "01",
+      md: "1. [agent] brainstorm [RO] -> plan.md",
+      isTool: false,
+      nodeTitle: "brainstorm",
+      nodeSub: "[agent] RO",
+      color: "#6366F1",
+      explain: "Read-only planner maps architecture & scope into plan.md — serialized identically in Markdown and WebUI canvas.",
+    },
+    {
+      id: "freeze",
+      num: "02",
+      md: "2. [tool] gate::freeze(tests/**)",
+      isTool: true,
+      nodeTitle: "gate::freeze",
+      nodeSub: "[tool] SHA-256",
+      color: "#D97706",
+      explain: "Zero-LLM deterministic host gate hashes tests/** with O_NOFOLLOW before any write role launches.",
+    },
+    {
+      id: "loop",
+      num: "03",
+      md: "3. [tool] loop (coder + debugger) until pytest",
+      isTool: true,
+      nodeTitle: "loop · coder",
+      nodeSub: "+ debugger (fail)",
+      color: "#0284C7",
+      explain: "Shared-worktree loop chains coder & conditional debugger with automatic git checkpoints on each iteration.",
+    },
+    {
+      id: "hook",
+      num: "04",
+      md: "   hook: diff >= 120 -> [workflow] nanolize",
+      isTool: false,
+      nodeTitle: "nanolize",
+      nodeSub: "[workflow] hook",
+      color: "#6366F1",
+      explain: "Diff hook triggers an upstream specialist workflow (built-in/NVlabs/nanolize) only when complexity crosses threshold.",
+    },
+    {
+      id: "verify",
+      num: "05",
+      md: "4. [tool] gate::verify --sha256 --zero-keys",
+      isTool: true,
+      nodeTitle: "gate::verify",
+      nodeSub: "PASS · apply",
+      color: "#10B981",
+      explain: "Host verifies hashes and tests with zero API keys; any visual edit in custom/webui/*.html decompiles back to clean Markdown.",
+    },
+  ];
+  let activeSyncIdx = 0;
+  let syncDirection = "render"; // "render" (MD -> WebUI) | "decompile" (WebUI -> MD)
+
+  function renderFlowSyncShowcase() {
+    const mdHost = $("#syncMdLines");
+    const bridgeHost = $("#syncBridgeSvg");
+    const canvasHost = $("#syncCanvasHost");
+    const dirLabel = $("#syncDirectionLabel");
+    const explainEl = $("#syncActiveExplain");
+    if (!mdHost || !canvasHost) return;
+    const noAnim = reducedMotion();
+    const cur = SYNC_STEPS[activeSyncIdx] || SYNC_STEPS[0];
+
+    if (dirLabel) {
+      dirLabel.textContent = syncDirection === "render" ? "MD → WebUI render" : "WebUI → MD decompile";
+    }
+    if (explainEl) {
+      explainEl.textContent = `${cur.nodeTitle} · ${cur.explain}`;
+    }
+
+    mdHost.innerHTML = SYNC_STEPS.map((st, idx) => {
+      const on = idx === activeSyncIdx;
+      return `
+        <li class="sync-md-line ${on ? "is-active" : ""} ${st.isTool ? "is-tool-row" : ""}" data-sync-idx="${idx}">
+          <span class="sync-md-num">${st.num}</span>
+          <span class="sync-md-txt">${esc(st.md)}</span>
+        </li>
+      `;
+    }).join("");
+
+    if (bridgeHost) {
+      const toUi = syncDirection === "render";
+      bridgeHost.innerHTML = `
+        <svg viewBox="0 0 132 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="sbArrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#10B981"/>
+            </marker>
+            <marker id="sbArrL" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M9 1.5 L1.5 5 L9 8.5 Z" fill="#6366F1"/>
+            </marker>
+          </defs>
+          <!-- Top Arrow: Markdown -> WebUI (render) -->
+          <path id="sbTopPath" d="M 10 20 H 118" stroke="#10B981" stroke-width="${toUi ? 2.6 : 1.5}" opacity="${toUi ? 0.95 : 0.42}" marker-end="url(#sbArrR)"/>
+          <text x="64" y="13" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.6" font-weight="700" fill="var(--accent-verify)" opacity="${toUi ? 1 : 0.6}">render</text>
+          ${!noAnim ? `<circle r="${toUi ? 4 : 2.6}" fill="#10B981" opacity="${toUi ? 1 : 0.45}"><animateMotion dur="1.6s" repeatCount="indefinite" begin="0s"><mpath href="#sbTopPath"/></animateMotion></circle>` : ""}
+
+          <!-- Bottom Arrow: WebUI -> Markdown (decompile) -->
+          <path id="sbBotPath" d="M 122 44 H 14" stroke="#6366F1" stroke-width="${!toUi ? 2.6 : 1.5}" opacity="${!toUi ? 0.95 : 0.42}" marker-end="url(#sbArrL)"/>
+          <text x="64" y="59" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.6" font-weight="700" fill="var(--accent-indigo)" opacity="${!toUi ? 1 : 0.6}">decompile</text>
+          ${!noAnim ? `<circle r="${!toUi ? 4 : 2.6}" fill="#6366F1" opacity="${!toUi ? 1 : 0.45}"><animateMotion dur="1.6s" repeatCount="indefinite" begin="-0.8s"><mpath href="#sbBotPath"/></animateMotion></circle>` : ""}
+        </svg>
+      `;
+    }
+
+    // Visual Node Canvas positions (clean 2-row graph with diff-hook branch)
+    const nodes = [
+      { idx: 0, x: 14, y: 18, w: 122, h: 52 },
+      { idx: 1, x: 160, y: 18, w: 122, h: 52 },
+      { idx: 2, x: 306, y: 18, w: 132, h: 52 },
+      { idx: 3, x: 150, y: 102, w: 142, h: 52 },
+      { idx: 4, x: 316, y: 102, w: 122, h: 52 },
+    ];
+
+    canvasHost.innerHTML = `
+      <svg viewBox="0 0 452 172" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive WebUI node graph synchronized with FLOW.md">
+        <!-- Forward Main Edges -->
+        <path id="scEdge1" d="M 136 44 H 160" stroke="#10B981" stroke-width="2"/>
+        <path id="scEdge2" d="M 282 44 H 306" stroke="#0284C7" stroke-width="2"/>
+        <!-- Loop to Hook Branch & Verify -->
+        <path id="scEdge3" d="M 372 70 V 86 H 221 V 102" stroke="#6366F1" stroke-width="1.9" stroke-dasharray="4 3" class="${noAnim ? "" : "anim-dash"}"/>
+        <path id="scEdge4" d="M 292 128 H 316" stroke="#10B981" stroke-width="2"/>
+        <path d="M 398 70 V 102" stroke="#10B981" stroke-width="1.8" opacity="0.55"/>
+
+        ${!noAnim ? `<circle r="3.4" fill="#10B981"><animateMotion dur="2.1s" repeatCount="indefinite" begin="-0.3s"><mpath href="#scEdge3"/></animateMotion></circle>` : ""}
+
+        <!-- Checkpoints Pill -->
+        <rect x="14" y="112" width="118" height="32" rx="10" fill="var(--tint-verify)" stroke="var(--border-verify)"/>
+        <text x="73" y="126" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.6" font-weight="800" fill="var(--accent-verify)">GIT CHECKPOINTS</text>
+        <text x="73" y="138" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.2" fill="var(--ink-secondary)">auto-rollback on fail</text>
+
+        <!-- Synchronized Visual Nodes -->
+        ${nodes.map((n) => {
+          const st = SYNC_STEPS[n.idx];
+          const on = n.idx === activeSyncIdx;
+          return `
+            <g class="sync-canvas-node" data-sync-idx="${n.idx}" style="cursor:pointer;" transform="translate(${n.x}, ${n.y})">
+              ${on ? `<rect x="-4" y="-4" width="${n.w + 8}" height="${n.h + 8}" rx="16" fill="${st.color}" opacity="0.16"/>` : ""}
+              <rect x="0" y="0" width="${n.w}" height="${n.h}" rx="12" fill="var(--svg-card-fill)" stroke="${on ? st.color : "var(--border)"}" stroke-width="${on ? 2.2 : 1.3}"/>
+              <circle cx="14" cy="17" r="4" fill="${st.color}"/>
+              <text x="24" y="21" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="800" fill="var(--ink)">${esc(st.nodeTitle)}</text>
+              <text x="14" y="39" font-family="JetBrains Mono, monospace" font-size="9" font-weight="600" fill="${on ? st.color : "var(--ink-muted)"}">${esc(st.nodeSub)}</text>
+            </g>
+          `;
+        }).join("")}
+      </svg>
+    `;
+
+    const bindSyncPick = (el) => {
+      const pick = () => {
+        activeSyncIdx = Number(el.getAttribute("data-sync-idx") || 0);
+        renderFlowSyncShowcase();
+        if (flowSyncCycle) flowSyncCycle.reset();
+      };
+      el.addEventListener("mouseenter", pick);
+      el.addEventListener("click", pick);
+    };
+    $$(".sync-md-line", mdHost).forEach(bindSyncPick);
+    $$(".sync-canvas-node", canvasHost).forEach(bindSyncPick);
+  }
+
+  const syncDirBtn = $("#syncDirectionBtn");
+  if (syncDirBtn) {
+    syncDirBtn.addEventListener("click", () => {
+      syncDirection = syncDirection === "render" ? "decompile" : "render";
+      renderFlowSyncShowcase();
+      if (flowSyncCycle) flowSyncCycle.reset();
+    });
+  }
+  renderFlowSyncShowcase();
+
+  const flowSyncCycle = createAmbientCycle({
+    intervalMs: 3600,
+    container: $("#flowSyncShowcase"),
+    onStep: () => {
+      activeSyncIdx = (activeSyncIdx + 1) % SYNC_STEPS.length;
+      if (activeSyncIdx === 0) {
+        syncDirection = syncDirection === "render" ? "decompile" : "render";
+      }
+      renderFlowSyncShowcase();
+    },
+  });
+
   const BP_LAYERS = {
     all: {
       kicker: "ALL 5 LAYERS",
@@ -2264,7 +2623,6 @@
   }
 
   const archStudioEl = $("#architectureStudio");
-  const studioCycleBadge = $("#studioCycleBadge");
   const studioCycle = createAmbientCycle({
     intervalMs: 3400,
     container: archStudioEl,
@@ -2276,11 +2634,6 @@
         $$("[data-bp-layer]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-bp-layer") === "all"));
       }
       renderBlueprintAndFlow();
-    },
-    onPauseChange: (paused, isReduced) => {
-      if (!studioCycleBadge) return;
-      const lbl = studioCycleBadge.querySelector("span:last-child");
-      if (lbl) lbl.textContent = isReduced ? "Static blueprint" : paused ? "Paused · inspecting" : "Live stage sync";
     },
   });
 
@@ -2298,20 +2651,14 @@
   renderBlueprintAndFlow();
 
   // =========================================================================
-  // 8. CHAPTER 6 · 12-PACKAGE VISUAL GALLERY & ANIMATED WORKFLOW STAGE GRAPH
+  // 8. CHAPTER 6 · 6 INTEGRATED UPSTREAM SPECIALIST AGENTS (UNIFIED owner/repo)
   // =========================================================================
   const PKG_EMBLEMS = {
     nanolize: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 7L12 3L20 7L12 11L4 7Z" fill="#10B981" opacity="0.25" stroke="#10B981" stroke-width="1.8"/><path d="M4 12L12 16L20 12" stroke="#059669" stroke-width="1.8" stroke-linecap="round"/><path d="M4 17L12 21L20 17" stroke="#6366F1" stroke-width="1.8" stroke-linecap="round"/></svg>`,
     researchboost: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" stroke="#10B981" stroke-width="1.8"/><path d="M12 12L17 7" stroke="#4F46E5" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="2.2" fill="#10B981"/></svg>`,
-    "asm-opt": `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="4" stroke="#0284C7" stroke-width="1.8"/><path d="M8 14L10.5 9L13.5 15L16 10" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     openevolve: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M6 5C10 5 14 19 18 19M18 5C14 5 10 19 6 19" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/><circle cx="6" cy="5" r="2" fill="#6366F1"/><circle cx="18" cy="19" r="2" fill="#10B981"/></svg>`,
     agentless: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="10.5" cy="10.5" r="6" stroke="#4F46E5" stroke-width="1.8"/><path d="M15.2 15.2L20 20" stroke="#10B981" stroke-width="2.2" stroke-linecap="round"/><path d="M8.5 10.5H12.5M10.5 8.5V12.5" stroke="#4F46E5" stroke-width="1.6" stroke-linecap="round"/></svg>`,
     "trailofbits-skills": `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3L19 6V12C19 16.5 16 19.8 12 21C8 19.8 5 16.5 5 12V6L12 3Z" fill="#F59E0B" opacity="0.18" stroke="#D97706" stroke-width="1.8"/><path d="M9.5 12L11.2 13.8L15 9.8" stroke="#D97706" stroke-width="2" stroke-linecap="round"/></svg>`,
-    "deep-code-review": `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="11" height="14" rx="2.5" stroke="#6366F1" stroke-width="1.7"/><rect x="9" y="6" width="11" height="14" rx="2.5" fill="var(--svg-card-fill)" stroke="#10B981" stroke-width="1.7"/><path d="M12 11H17M12 14.5H16" stroke="#10B981" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-    brainstorm: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="6" cy="12" r="2.5" fill="#0284C7"/><circle cx="18" cy="6" r="2.5" fill="#10B981"/><circle cx="18" cy="18" r="2.5" fill="#6366F1"/><path d="M8.5 11L15.5 7M8.5 13L15.5 17" stroke="#0284C7" stroke-width="1.7"/></svg>`,
-    coder: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M8 8L4 12L8 16M16 8L20 12L16 16M13.5 6L10.5 18" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    debugger: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 13H7L9.5 7L13.5 17L16 12H21" stroke="#F43F5E" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    verifier: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#10B981" stroke-width="1.8" stroke-dasharray="4 3"/><path d="M8.5 12.2L11 14.7L15.8 9.6" stroke="#00795D" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     serena: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="6" height="6" rx="1.8" fill="#6366F1" opacity="0.25" stroke="#4F46E5" stroke-width="1.7"/><rect x="14" y="4" width="6" height="6" rx="1.8" stroke="#0284C7" stroke-width="1.7"/><rect x="9" y="14" width="6" height="6" rx="1.8" fill="#10B981" opacity="0.25" stroke="#10B981" stroke-width="1.7"/><path d="M10 7H14M12 10V14" stroke="#6366F1" stroke-width="1.6"/></svg>`,
   };
 
@@ -2325,25 +2672,26 @@
     if (!grid) return;
     const filtered = DATA.agents.filter((a) => {
       if (activePkgCat === "all") return true;
-      if (activePkgCat === "tool") return a.kindGroup === "tool";
       return a.category === activePkgCat;
     });
 
     grid.innerHTML = filtered.map((a) => {
-      const catKey = a.kindGroup === "tool" ? "tool" : a.category;
-      const catLabel = a.kindGroup === "tool" ? "LSP Tool" : a.category;
+      const catKey = a.category;
+      const catLabel = a.categoryLabel || a.category.toUpperCase();
+      const shortSha = a.upstreamRef ? a.upstreamRef.slice(0, 8) : "";
       const on = a.id === activePkgId;
       return `
         <button class="pkg-card ${on ? "active" : ""}" data-pkg-id="${esc(a.id)}" role="option" aria-selected="${on ? "true" : "false"}" type="button">
           <div class="pkg-card-top">
-            <span class="pkg-emblem" aria-hidden="true">${PKG_EMBLEMS[a.id] || PKG_EMBLEMS.coder}</span>
+            <span class="pkg-emblem" aria-hidden="true">${PKG_EMBLEMS[a.id] || PKG_EMBLEMS.nanolize}</span>
             <span class="pkg-cat-pill mono cat-${esc(catKey)}">${esc(catLabel)}</span>
           </div>
           <div class="pkg-card-name">${esc(a.name)}</div>
           <div class="pkg-card-desc">${esc(a.summary)}</div>
           <div class="pkg-card-foot mono">
-            <span>${a.roles.length} role${a.roles.length > 1 ? "s" : ""} · ${a.readonlyOnly ? "RO" : "RO/RW"}</span>
-            <span>${on ? "Inspecting ●" : "Explore →"}</span>
+            <span class="pkg-sha-tag">@${esc(shortSha)}</span>
+            <span>${a.roles.length} roles · ${a.readonlyOnly ? "RO" : "RO/RW"}</span>
+            <span>${on ? "Inspecting ●" : "Inspect →"}</span>
           </div>
         </button>
       `;
@@ -2456,7 +2804,7 @@
     if (!agent) return;
 
     const emb = $("#studioEmblem");
-    if (emb) emb.innerHTML = PKG_EMBLEMS[agent.id] || PKG_EMBLEMS.coder;
+    if (emb) emb.innerHTML = PKG_EMBLEMS[agent.id] || PKG_EMBLEMS.nanolize;
     const nameEl = $("#studioName"), tierEl = $("#studioTier"), coordEl = $("#studioCoord"), sumEl = $("#studioSummary");
     if (nameEl) nameEl.textContent = agent.name;
     if (tierEl) tierEl.textContent = agent.tier;
@@ -2466,9 +2814,9 @@
     const upWrap = $("#studioUpstreamLinkWrap");
     if (upWrap) {
       if (agent.upstreamRepo && agent.upstreamRef) {
-        upWrap.innerHTML = `<a class="sha-link mono" href="${esc(agent.upstreamRepo)}/tree/${esc(agent.upstreamRef)}" target="_blank" rel="noopener">Pinned SHA: ${esc(agent.upstreamRef.slice(0, 12))}… ↗</a>`;
+        upWrap.innerHTML = `<a class="sha-link mono" href="${esc(agent.upstreamRepo)}/tree/${esc(agent.upstreamRef)}" target="_blank" rel="noopener" title="${esc(agent.upstreamRef)}">GitHub SHA: ${esc(agent.upstreamRef.slice(0, 8))}… ↗</a>`;
       } else {
-        upWrap.innerHTML = `<span class="sha-link mono">Built-in Zero-Dep Recipe</span>`;
+        upWrap.innerHTML = `<span class="sha-link mono">Pinned Specialist Package</span>`;
       }
     }
 
@@ -2510,7 +2858,7 @@
     if (cmdHead) cmdHead.textContent = agent.readonlyOnly ? "INSTALL & RUN (READ-ONLY AUDIT · NO APPLY NEEDED)" : "INSTALL, RUN & EXPLICIT APPLY";
     if (cmdCode) {
       const lines = [
-        `agpkg env create ${agent.shortName}`,
+        `agpkg install ${agent.shortName}`,
         `agpkg run ${agent.shortName} --target . --task "${agent.sampleTask}"`,
       ];
       if (!agent.readonlyOnly) {
@@ -2610,20 +2958,22 @@
 
   const closeModals = () => {
     if (searchModal) searchModal.classList.remove("open");
+    closeDemoModal();
     document.body.classList.remove("modal-open");
   };
 
   // Search Catalog
   const SEARCH_INDEX = [
+    { title: "Watch 38s Walkthrough Demo", sub: "1080p light video player with 5 clickable chapters", kind: "Video", action: () => { openDemoModal(); } },
     { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 4-Harness Hub, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
-    { title: "Context-Isolation Arena", sub: "pypa/packaging 128k live comparison", kind: "Section", action: () => { location.hash = "#mental-model"; } },
-    { title: "Benchmarks (270 live runs)", sub: "Quadrant, 8-Repo Lollipop, FLOW.md Frontier, 300s Recovery, Radar", kind: "Section", action: () => { location.hash = "#benchmarks"; } },
-    { title: "Luminous Architecture Blueprint", sub: "Host, $AGPKG_HOME, OS Sandbox, SHA-256 Gate, FLOW.md", kind: "Section", action: () => { location.hash = "#architecture"; } },
+    { title: "Context-Isolation Arena", sub: "pypa/packaging 128k side-by-side comparison", kind: "Section", action: () => { location.hash = "#mental-model"; } },
+    { title: "Comparison with Official", sub: "Official vs Skill vs Direct vs agpkg · Quadrant, FLOW Frontier, 300s, Radar", kind: "Section", action: () => { location.hash = "#benchmarks"; } },
+    { title: "FLOW.md & Bidirectional WebUI Sync", sub: "agpkg flow sync · custom/markdown/*.flow.md ⇄ custom/webui/*.html", kind: "Section", action: () => { location.hash = "#architecture"; } },
     { title: "Quickstart (3 steps or 1 prompt)", sub: "agpkg quickstart · zero global dotfile edits", kind: "Section", action: () => { location.hash = "#quickstart"; } },
     ...DATA.agents.map((a) => ({
       title: a.name,
-      sub: `${a.coord} · ${a.tier}`,
-      kind: a.kindGroup === "tool" ? "LSP Tool" : "Package",
+      sub: `${a.coord} · @${a.upstreamRef.slice(0, 8)} · ${a.tier}`,
+      kind: a.categoryLabel || "Specialist",
       action: () => {
         activePkgId = a.id;
         activePkgCat = "all";

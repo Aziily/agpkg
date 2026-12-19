@@ -86,9 +86,7 @@ def test_scaffold_readonly_multi_role_install_and_flow_catalog(
     assert mr_rec.workflow.recommended_flow == ["freeze", "triage", "fixer", "verify"]
 
 
-def test_from_repo_sha_pinning_url_normalization_and_injection_guards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_from_repo_sha_pinning_url_normalization_and_injection_guards(tmp_path: Path) -> None:
     assert _normalize_and_validate_repo_url("github:OpenAutoCoder/Agentless") == (
         "https://github.com/OpenAutoCoder/Agentless.git",
         "openautocoder",

@@ -209,9 +209,7 @@ def test_decompile_and_compile_fail_closed_on_corrupt_or_legacy_ir() -> None:
             decompile_flow_html(bad_html)
 
 
-def test_embedded_catalog_5_domains_and_unavailable_registry_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_embedded_catalog_5_domains_and_unavailable_registry_fallback() -> None:
     doc = _sample_flow()
     html_out = compile_flow_html(doc)
     assert f'<script id="{FLOW_CATALOG_SCRIPT_ID}" type="application/json">' in html_out

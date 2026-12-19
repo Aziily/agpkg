@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from agpkg.errors import RecipeValidationError
@@ -19,6 +20,16 @@ def toml_key(key: str) -> str:
 def toml_basic_string(value: str) -> str:
     """Serialize a single-line TOML basic string (including U+007F DEL escape)."""
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def toml_string_list(values: Sequence[str], *, multiline: bool = False) -> str:
+    """Serialize a sequence of strings as an inline or multiline TOML array."""
+    if not values:
+        return "[]"
+    if multiline:
+        inner = ",\n".join(f"  {toml_basic_string(item)}" for item in values)
+        return f"[\n{inner},\n]"
+    return "[" + ", ".join(toml_basic_string(item) for item in values) + "]"
 
 
 def toml_value(

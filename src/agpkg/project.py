@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from agpkg._toml import toml_basic_string
+from agpkg._toml import toml_basic_string, toml_string_list
 from agpkg.adapters.base import dedupe_preserve_order, guard_not_home_target
 from agpkg.bootloader import init_harness
 from agpkg.env_manager import ENV_NAME_RE, create_env, env_name_for_recipe, inspect_env, list_envs
@@ -37,6 +37,7 @@ from agpkg.paths import (
     get_agpkg_home,
     get_runs_dir,
     has_symlink_ancestor,
+    sha256_bytes,
     write_redacted_json,
 )
 from agpkg.profiles import get_active_profile_name, validate_profile_exists
@@ -165,10 +166,6 @@ class ProjectLockfile(BaseModel):
     community_recipes: list[LockedCommunityRecipe] = Field(default_factory=list)
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _hash_recipe_tree(recipe_dir: Path) -> str:
     """Compute a deterministic SHA-256 digest over all regular files in a recipe directory.
 
@@ -213,20 +210,9 @@ def _hash_recipe_tree(recipe_dir: Path) -> str:
             digest.update(f"{rel}\0SYMLINK:{payload}\n".encode())
         else:
             assert isinstance(payload, Path)
-            file_sha = _sha256_bytes(payload.read_bytes())
+            file_sha = sha256_bytes(payload.read_bytes())
             digest.update(f"{rel}\0{file_sha}\n".encode())
     return digest.hexdigest()
-
-
-def _toml_str(value: str) -> str:
-    return toml_basic_string(value)
-
-
-def _toml_str_list(items: list[str]) -> str:
-    if not items:
-        return "[]"
-    inner = ",\n".join(f"  {toml_basic_string(item)}" for item in items)
-    return f"[\n{inner},\n]"
 
 
 def resolve_project_defaults(target_root: Path) -> dict[str, Any]:
@@ -246,25 +232,25 @@ def resolve_project_defaults(target_root: Path) -> dict[str, Any]:
 def render_project_manifest_toml(manifest: ProjectManifest) -> str:
     """Serialize a ProjectManifest into clean, deterministic TOML (stdlib only)."""
     lines = [
-        f"schema_version = {_toml_str(manifest.schema_version)}",
+        f"schema_version = {toml_basic_string(manifest.schema_version)}",
         "",
         "[project]",
-        f"name = {_toml_str(manifest.project.name)}",
-        f"description = {_toml_str(manifest.project.description)}",
+        f"name = {toml_basic_string(manifest.project.name)}",
+        f"description = {toml_basic_string(manifest.project.description)}",
         "",
         "[defaults]",
-        f"harnesses = {_toml_str_list(list(manifest.defaults.harnesses))}",
-        f"model_profile = {_toml_str(manifest.defaults.model_profile)}",
-        f"sandbox = {_toml_str(manifest.defaults.sandbox)}",
+        f"harnesses = {toml_string_list(list(manifest.defaults.harnesses), multiline=True)}",
+        f"model_profile = {toml_basic_string(manifest.defaults.model_profile)}",
+        f"sandbox = {toml_basic_string(manifest.defaults.sandbox)}",
         "",
         "[workflows]",
-        f"refs = {_toml_str_list(list(manifest.workflows.refs))}",
+        f"refs = {toml_string_list(list(manifest.workflows.refs), multiline=True)}",
         "",
         "[tools]",
-        f"refs = {_toml_str_list(list(manifest.tools.refs))}",
+        f"refs = {toml_string_list(list(manifest.tools.refs), multiline=True)}",
         "",
         "[recipes]",
-        f"sources = {_toml_str_list(list(manifest.recipes.sources))}",
+        f"sources = {toml_string_list(list(manifest.recipes.sources), multiline=True)}",
         "",
     ]
     return "\n".join(lines)
@@ -462,7 +448,7 @@ def _build_locked_entry(
     recipe: Recipe,
     recipe_path: Path,
 ) -> LockedRecipeEntry:
-    recipe_sha = _sha256_bytes(recipe_path.read_bytes())
+    recipe_sha = sha256_bytes(recipe_path.read_bytes())
     tree_sha = _hash_recipe_tree(recipe_path.parent)
     return LockedRecipeEntry(
         ref=ref,
@@ -787,7 +773,7 @@ def sync_project(
 
     mpath, lock_path = _resolve_manifest_and_lock_paths(resolved_target, manifest_path)
     manifest = load_project_manifest(mpath)
-    manifest_sha = _sha256_bytes(mpath.read_bytes())
+    manifest_sha = sha256_bytes(mpath.read_bytes())
 
     # Validate model_profile eagerly (even in --dry-run) so unknown profiles fail closed.
     validate_profile_exists(manifest.defaults.model_profile, agpkg_home=agpkg_home)
@@ -1057,7 +1043,7 @@ def project_status(
                     else:
                         computed_lock = ProjectLockfile(
                             project_name=manifest.project.name,
-                            manifest_sha256=_sha256_bytes(mpath.read_bytes()),
+                            manifest_sha256=sha256_bytes(mpath.read_bytes()),
                             defaults=manifest.defaults,
                             entries=sorted(
                                 resolved_entries, key=lambda e: (e.kind_group, e.coord)

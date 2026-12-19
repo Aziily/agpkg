@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from agpkg._toml import toml_basic_string
+from agpkg._toml import toml_basic_string, toml_string_list
 from agpkg.errors import AgpkgError, MissingDependencyError, RecipeValidationError
 from agpkg.paths import has_symlink_ancestor, write_redacted_text
 from agpkg.recipe_store import install_recipe
@@ -39,17 +39,6 @@ _DARWIN_SYSTEM_SYMLINKS: frozenset[Path] = frozenset(
 
 def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-
-
-def _toml_str(value: str) -> str:
-    """Serialize a TOML basic string using shared _toml escaping."""
-    return toml_basic_string(value)
-
-
-def _toml_str_list(values: Sequence[str]) -> str:
-    if not values:
-        return "[]"
-    return "[" + ", ".join(toml_basic_string(v) for v in values) + "]"
 
 
 def _validate_slug(value: str, *, field_name: str) -> str:
@@ -568,51 +557,51 @@ def _render_scaffold_toml(
         )
 
     lines: list[str] = [
-        f"schema_version = {_toml_str('1.1')}",
+        f"schema_version = {toml_basic_string('1.1')}",
         "",
         "[agent]",
-        f"name = {_toml_str(name)}",
-        f"version = {_toml_str('0.1.0')}",
-        f"description = {_toml_str(description)}",
-        f"upstream_repo = {_toml_str(upstream_repo)}",
-        f"upstream_ref = {_toml_str(upstream_ref)}",
-        f"integration_mode = {_toml_str(integration_mode)}",
+        f"name = {toml_basic_string(name)}",
+        f"version = {toml_basic_string('0.1.0')}",
+        f"description = {toml_basic_string(description)}",
+        f"upstream_repo = {toml_basic_string(upstream_repo)}",
+        f"upstream_ref = {toml_basic_string(upstream_ref)}",
+        f"integration_mode = {toml_basic_string(integration_mode)}",
         "",
         "[lineage]",
-        f"kind = {_toml_str(kind)}",
-        f"source = {_toml_str(source)}",
-        f"branch = {_toml_str(branch)}",
-        f"tier = {_toml_str('experimental')}",
+        f"kind = {toml_basic_string(kind)}",
+        f"source = {toml_basic_string(source)}",
+        f"branch = {toml_basic_string(branch)}",
+        f"tier = {toml_basic_string('experimental')}",
         "",
         "[workflow]",
-        f"guide = {_toml_str('local://workflow.md')}",
-        f"recommended_flow = {_toml_str_list(recommended_flow)}",
-        f"notes = {_toml_str(workflow_notes)}",
+        f"guide = {toml_basic_string('local://workflow.md')}",
+        f"recommended_flow = {toml_string_list(recommended_flow)}",
+        f"notes = {toml_basic_string(workflow_notes)}",
         "",
         "[runtime]",
-        f"python = {_toml_str('>=3.11')}",
-        f"system_bins = {_toml_str_list(system_bins)}",
-        f"install_steps = {_toml_str_list(install_steps)}",
-        f"shims = {_toml_str_list(shims)}",
+        f"python = {toml_basic_string('>=3.11')}",
+        f"system_bins = {toml_string_list(system_bins)}",
+        f"install_steps = {toml_string_list(install_steps)}",
+        f"shims = {toml_string_list(shims)}",
         "env_passthrough = []",
         "",
         "[isolation]",
-        f"workspace_mode = {_toml_str('git-worktree')}",
-        f"sandbox = {_toml_str('native')}",
-        f"readonly_paths = {_toml_str_list(iso_ro)}",
+        f"workspace_mode = {toml_basic_string('git-worktree')}",
+        f"sandbox = {toml_basic_string('native')}",
+        f"readonly_paths = {toml_string_list(iso_ro)}",
         "hidden_paths = []",
         "gpu_passthrough = false",
         "",
         "[fidelity]",
-        f"hash_protected_globs = {_toml_str_list(hash_globs)}",
-        f"verify_command = {_toml_str(verify_command)}",
-        f"cleanup_command = {_toml_str('')}",
+        f"hash_protected_globs = {toml_string_list(hash_globs)}",
+        f"verify_command = {toml_basic_string(verify_command)}",
+        f"cleanup_command = {toml_basic_string('')}",
         "preserve_roles = true",
         "",
         "[harness]",
-        f"capabilities = {_toml_str_list(capabilities)}",
+        f"capabilities = {toml_string_list(capabilities)}",
         "isolate_parent_context = true",
-        f"model_tier = {_toml_str('balanced')}",
+        f"model_tier = {toml_basic_string('balanced')}",
         "max_turns = 30",
     ]
 
@@ -629,13 +618,13 @@ def _render_scaffold_toml(
             [
                 "",
                 "[[roles]]",
-                f"id = {_toml_str(role_id)}",
+                f"id = {toml_basic_string(role_id)}",
                 f"phase = {phase_idx}",
-                f"description = {_toml_str(role_desc)}",
-                f"prompt_source = {_toml_str(f'local://prompts/{role_id}.md')}",
+                f"description = {toml_basic_string(role_desc)}",
+                f"prompt_source = {toml_basic_string(f'local://prompts/{role_id}.md')}",
                 f"readonly = {'true' if readonly else 'false'}",
-                f"readonly_paths = {_toml_str_list(iso_ro)}",
-                f"allowed_tools = {_toml_str_list(role_tools)}",
+                f"readonly_paths = {toml_string_list(iso_ro)}",
+                f"allowed_tools = {toml_string_list(role_tools)}",
             ]
         )
 

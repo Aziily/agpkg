@@ -13,7 +13,7 @@ All issues and pull requests follow four explicit tracks so reviews stay fast an
 | **Bug Report (`bug`)** | [Bug Report](.github/ISSUE_TEMPLATE/bug_report.yml) | — | Redacted `agpkg doctor --json`, OS/Harness info, minimal repro steps, zero secrets. |
 | **Bug Fix (`fix`)** | Link to `[Bug]` issue | `fix(<scope>): ...` | Regression unit/integration test reproducing the bug + `ruff` + offline pytest green. |
 | **Feature (`feat`)** | [Feature Request](.github/ISSUE_TEMPLATE/feature_request.yml) | `feat(<scope>): ...` | Preserves zero host dotfile pollution & native subagent-first design + unit tests + docs update. |
-| **Agent Export (`export`)** | [Agent Export](.github/ISSUE_TEMPLATE/agent_export.yml) | `export(<agent>): ...` | Declarative-only package (`agpkg.toml`, `upstream.lock`, `install.sh`, `workflow.md`, `prompts/`), 40-char SHA pin, per-role `max_turns`, `agpkg recipe validate`, and honest `tier`. |
+| **Agent Export (`export`)** | [Agent Export](.github/ISSUE_TEMPLATE/agent_export.yml) | `export(<agent>): ...` | Request an integration (`owner/repo`, no PR required) **or** submit a declarative-only package (`agpkg.toml`, `upstream.lock`, `install.sh`, `workflow.md`, `prompts/`), 40-char SHA pin, per-role `max_turns`, `agpkg recipe validate`, and honest `tier`. |
 
 Other housekeeping PRs use `docs(<scope>): ...`, `refactor(<scope>): ...`, or `chore(<scope>): ...`.
 
@@ -52,9 +52,14 @@ For isolated harness testing (`claude`, `agy`, `codex`, `dsh`), local protocol b
 
 ---
 
-## 2. How to Contribute a New Workflow Recipe (Declarative-First)
+## 2. Request or Contribute a New Agent Integration (Declarative-First)
 
-`agpkg` recipes live under `recipes/<name>/` and package multi-step **Workflow Agents** (role topology, isolated `.venv`/shims/env-scoped `[[mcp]]` tools, isolation firewalls, Frozen Judge checks, and an orchestration playbook) using **pure declarative Schema v1.0 / v1.1 `agpkg.toml`**.
+You do **not** have to write a PR to propose a new specialist agent — we welcome both community requests and declarative export PRs:
+
+- **Option A · Request an integration (no PR required):** Open an [Agent Export issue](.github/ISSUE_TEMPLATE/agent_export.yml) naming the upstream repo in unified `owner/repo` format (e.g., `NVlabs/nanolize`, `OpenAutoCoder/Agentless`) and briefly describing why `agpkg` isolation helps. Maintainers or community contributors can pick it up from there.
+- **Option B · Submit a declarative export PR (`export(<agent>): ...`):** Package multi-step **Workflow Agents** under `recipes/<name>/` (or env-scoped MCP tool packs under `tools/<name>/`) using **pure declarative Schema v1.0 / v1.1 `agpkg.toml`**.
+
+> **Custom `FLOW.md` pipelines:** If you want to compose existing specialists into a custom multi-stage workflow without adding a new upstream recipe, author `.flow.md` files under `.agpkg/custom/markdown/` and run `agpkg flow sync --target .` to keep `.agpkg/custom/webui/*.html` synchronized bidirectionally.
 
 > **Architecture Boundary (Declarative-First):** New upstream recipes **must not** add per-repository Python glue to `src/agpkg/integrations/`. Express isolated dependencies, `.pth` wiring, CLI shims, env-scoped `[[mcp]]` servers, read-only/hidden paths, and verification commands declaratively inside `agpkg.toml`. Core environment isolation stays decoupled from optional modules (`bridges/`, `flow/html_compiler.py`).
 
@@ -71,14 +76,14 @@ recipes/<name>/               # or tools/<name>/ for reusable env-scoped MCP too
 
 ### Step 1: Scaffold with `agpkg recipe new` (or `agpkg wrap`)
 
-Start by scaffolding and auto-pinning an upstream repo to a 40-char SHA:
+Start by scaffolding and auto-pinning an upstream `owner/repo` to a 40-char SHA:
 
 ```bash
 uv run agpkg recipe new <name> --kind <plan|build|optimize|verify|research> \
-  --from-repo github:<owner>/<repo> --install --json
+  --from-repo github:owner/repo --install --json
 ```
 
-(Or use `uv run agpkg wrap https://github.com/<owner>/<repo> --out recipes/<name>` for deep repo inspection; use `--dry-run` to preview without writing files.)
+(Or use `uv run agpkg wrap https://github.com/owner/repo --out recipes/<name>` for deep repo inspection; use `--dry-run` to preview without writing files.)
 
 ### Step 2: Complete the Schema v1.1 Checklist
 

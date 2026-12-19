@@ -365,7 +365,7 @@ class _MockChatUpstream(BaseHTTPRequestHandler):
 
 
 def test_redaction_json_headers_git_urls_sk_boundaries_and_log_filter(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     secret_env = "my_super_secret_token_value_999"
     monkeypatch.setenv("CUSTOM_LLM_TOKEN", secret_env)

@@ -1,17 +1,20 @@
-name: Agent Export (Onboard New Agent)
-description: Propose or submit a new upstream open-source agent/workflow recipe or env tool pack for agpkg
+name: Agent Integration / Export
+description: Request a new open-source agent integration (no PR required) or submit a declarative export PR
 title: "[Export]: "
 labels: ["export", "recipe"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form to propose or onboard a high-leverage open-source agent (`recipes/<name>/`) or env-scoped tool pack (`tools/<name>/`).
-        Ready to open an `export(<name>): ...` PR directly? Start with:
-        `agpkg recipe new <name> --kind <plan|build|optimize|verify> --from-repo github:<owner>/<repo> --install --json`
-        and review [`CONTRIBUTING.md`](https://github.com/Aziily/agpkg/blob/main/CONTRIBUTING.md) and [`docs/ARCHITECTURE.md`](https://github.com/Aziily/agpkg/blob/main/docs/ARCHITECTURE.md).
+        Welcome! Use this form to **request an upstream specialist agent integration** (even if you don't plan to open a PR yourself) **or** to track a declarative `export(<name>): ...` PR for `recipes/<name>/` or `tools/<name>/`.
 
-        **Required declarative package anatomy (`recipes/<name>/`):**
+        - **Requesting an integration?** Just provide `owner/repo` and a short note on how `agpkg` isolation helps — optional PR fields below can be left blank.
+        - **Composing existing agents instead?** Author a custom pipeline in `.agpkg/custom/markdown/*.flow.md` and run `agpkg flow sync --target .` to sync it bidirectionally with `.agpkg/custom/webui/*.html`.
+        - **Opening an `export(<name>): ...` PR?** Scaffold with:
+          `agpkg recipe new <name> --kind <plan|build|optimize|verify> --from-repo github:owner/repo --install --json`
+          and review [`CONTRIBUTING.md`](https://github.com/Aziily/agpkg/blob/main/CONTRIBUTING.md) and [`docs/ARCHITECTURE.md`](https://github.com/Aziily/agpkg/blob/main/docs/ARCHITECTURE.md).
+
+        **Standard declarative package anatomy (`recipes/<name>/` or `tools/<name>/`):**
         ```text
         recipes/<name>/
         ├── agpkg.toml       # Declarative Schema v1.1 (.venv, shims, [[mcp]], isolation, roles, fidelity)
@@ -21,23 +24,33 @@ body:
         └── prompts/         # Role prompt cards
         ```
 
+  - type: dropdown
+    id: contribution_mode
+    attributes:
+      label: How would you like to proceed?
+      options:
+        - Request an integration (no PR required — maintainer or community pickup)
+        - Submit a declarative export PR myself
+    validations:
+      required: true
+
   - type: input
     id: upstream_repo
     attributes:
-      label: Upstream Repository URL
-      description: Full GitHub/Git URL of the upstream agent or tool repository.
-      placeholder: "https://github.com/owner/repo"
+      label: Upstream Repository (`owner/repo`)
+      description: Unified GitHub `owner/repo` identifier (or full Git URL for non-GitHub hosts).
+      placeholder: "owner/repo (e.g. NVlabs/nanolize or OpenAutoCoder/Agentless)"
     validations:
       required: true
 
   - type: input
     id: upstream_sha
     attributes:
-      label: Pinned 40-Character Commit SHA
-      description: Exact immutable 40-hex commit SHA to pin in `agpkg.toml` and `upstream.lock` (mutable branches/tags are rejected).
+      label: Pinned 40-Character Commit SHA (optional for requests; required for PRs)
+      description: Exact immutable 40-hex commit SHA to pin in `agpkg.toml` and `upstream.lock` (mutable branches/tags are rejected in PRs).
       placeholder: "0123456789abcdef0123456789abcdef01234567"
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: domain
@@ -48,6 +61,7 @@ body:
         - build (Implementation / Repair / Refactor)
         - optimize (Performance / Simplification / Evolution)
         - verify (Review / Security Audit / Certification)
+        - code-nav (Semantic Code Navigation / LSP)
         - tool (Reusable Env-Scoped MCP Tool Pack under `tools/`)
     validations:
       required: true
@@ -55,41 +69,42 @@ body:
   - type: dropdown
     id: integration_mode
     attributes:
-      label: Integration Mode
+      label: Preferred Integration Mode
       options:
+        - Not sure yet (let maintainers recommend)
         - multi_phase_subagent (RO/RW role split via agpkg-runner-ro & agpkg-runner)
         - native_subagent (Single isolated role or read-only snapshot)
         - mcp_orchestrated (Env-scoped [[mcp]] server mounted per run)
         - hybrid (Native subagents + upstream CLI/MCP engine)
         - external_orchestrator (External runner inside isolated worktree)
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: value_prop
     attributes:
       label: Why This Agent Needs `agpkg` Isolation
-      description: Explain what concrete leverage `agpkg` adds beyond a plain prompt (e.g., isolated `.venv`/shims/MCP, multi-stage RO→RW firewall, hidden-path stripping, Frozen Judge verification, or cross-harness unlock).
+      description: Briefly describe what this upstream agent does and what `agpkg` isolation unlocks (e.g., private `.venv`/shims/MCP, zero main-session bloat, multi-stage RO→RW firewall, hidden-path stripping, Frozen Judge verification, or cross-harness support).
     validations:
       required: true
 
   - type: textarea
     id: roles_and_turns
     attributes:
-      label: Role Topology & Per-Role `max_turns` Budgets
-      description: List each role (`id`, `phase`, `readonly`, `max_turns`) and the handoff artifacts between phases.
+      label: Role Topology & Per-Role `max_turns` Budgets (optional for requests)
+      description: For export PRs (or if you already have a layout in mind), list each role (`id`, `phase`, `readonly`, `max_turns`) and handoff artifacts.
       placeholder: |
         - `localizer` (phase 1, readonly=true, max_turns=16): locate candidate files/lines
         - `fixer` (phase 2, readonly=false, max_turns=25): apply minimal fix with tests/ frozen
         - `verifier` (phase 3, readonly=true, max_turns=16): certify diff & test suite
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: isolation_and_verify
     attributes:
-      label: Isolation, Frozen Judge & Platform Requirements
-      description: Specify `workspace_mode` (`git-worktree` / `ro-snapshot`), `readonly_paths`, `hidden_paths`, `hash_protected_globs`, `verify_command`, and OS/GPU constraints (`platforms = ["linux", "darwin"]` or `["linux"]`).
+      label: Isolation, Frozen Judge & Platform Notes (optional for requests)
+      description: Specify `workspace_mode` (`git-worktree` / `ro-snapshot`), `readonly_paths`, `hidden_paths`, `hash_protected_globs`, `verify_command`, or OS/GPU constraints if known.
       placeholder: |
         - Workspace: git-worktree
         - Frozen Judge (`hash_protected_globs`): tests/**/*.py
@@ -97,16 +112,16 @@ body:
         - Verify command: pytest -q
         - Platforms: linux, darwin
     validations:
-      required: true
+      required: false
 
   - type: checkboxes
     id: export_rules
     attributes:
-      label: Export Contract Checklist
+      label: Integration & Export Guidelines
       options:
-        - label: Purely declarative (`agpkg.toml` + `upstream.lock` + `install.sh` + `workflow.md` + `prompts/`) — no per-repo Python glue in `src/agpkg/integrations/`.
+        - label: This upstream project is publicly accessible open-source software and compatible with zero host dotfile writes (`~/.claude`, `~/.codex`, `~/.dsh`, `~/.gemini`, `~/.config`).
           required: true
-        - label: Preserves upstream security/verification invariants without weakening or bypassing upstream judges.
-          required: true
-        - label: Zero host dotfile writes (`~/.claude`, `~/.codex`, `~/.dsh`, `~/.gemini`, `~/.config`).
-          required: true
+        - label: "(For PR authors) Purely declarative (`agpkg.toml` + `upstream.lock` + `install.sh` + `workflow.md` + `prompts/`) — no per-repo Python glue in `src/agpkg/integrations/`."
+          required: false
+        - label: "(For PR authors) Preserves upstream security/verification invariants without weakening or bypassing upstream judges."
+          required: false

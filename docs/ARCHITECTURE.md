@@ -30,13 +30,13 @@ agpkg/
 │   ├── wrap.py                  # Draft recipe generator from upstream Git repositories
 │   ├── adapters/                # Harness compilers (`claude.py`, `codex.py`, `dsh.py`, `agy.py`)
 │   ├── bridges/                 # Stdlib loopback translators (`responses_proxy.py`, `gemini_proxy.py`)
-│   ├── flow/                    # 3-pillar FLOW.md engine (`schema`, `parser`, `compiler`, `runtime`, `html_compiler`)
+│   ├── flow/                    # 3-pillar FLOW.md engine (`schema`, `parser`, `compiler`, `runtime`, `html_compiler`, `workspace`)
 │   └── integrations/            # Native engine adapters for bundled benchmarks (closed to new per-repo glue)
 ├── recipes/                     # 11 built-in recipes (`agpkg.toml`, `upstream.lock`, `install.sh`, `workflow.md`, `prompts/`)
 │   └── derivatives/             # Lineage-tracked specializations (e.g., `researchboost--asm-opt`)
 ├── tools/                       # Env-scoped MCP tool packs (e.g., `tools/serena/`)
 ├── flows/                       # Example 3-pillar `.flow.md` pipelines
-├── docs/                        # Architecture, Roadmap, Adapter Guide, Dev Guide, 257-run Benchmarks
+├── docs/                        # Architecture, Roadmap, Adapter Guide, Dev Guide, 270-run Benchmarks
 ├── site/                        # Static docs portal & workflow studio
 └── tests/                       # Isolated test suites (`unit/`, `integration/`, `e2e/`, `helpers/`, `fixtures/`)
 ```
@@ -59,12 +59,12 @@ $AGPKG_HOME/
 
 ## 2. Four-Part Design & Empirical Summary
 
-Full tables, per-task 100-rep idle-CPU timings, methodology, and raw sanitized runs are in [docs/benchmarks/BENCHMARKS.md](benchmarks/BENCHMARKS.md) and [`benchmark_results_20261218.json`](benchmarks/benchmark_results_20261218.json) (`257` live runs + `3` native smokes on `deepseek-flash`, including a `93`-run fair 6-upstream 3-way matrix):
+Full tables, per-task 100-rep idle-CPU timings, methodology, and raw sanitized runs are in [docs/benchmarks/BENCHMARKS.md](benchmarks/BENCHMARKS.md), [`benchmark_results_20261218.json`](benchmarks/benchmark_results_20261218.json) (`257` core live runs + `3` native smokes), and [`benchmark_addendum_20261219.json`](benchmarks/benchmark_addendum_20261219.json) (`+13` addendum runs = `270` total live runs on `deepseek-flash`, including a `93`-run fair 6-upstream 3-way matrix):
 
 1. **Context Isolation & Honest Token Accounting** (`01_context_isolation.svg`): Offloading heavy exploration and test loops keeps main-session peak context flat at `13.8k` median (`13.0k–25.5k`) across 10 Python OSS repos (`1.8k–128.5k` tokens), cutting peak context `-77.3%` vs Direct (`60.8k` med, `184.6k` max on `tqdm`, broke `packaging` leaving `14` failed edits) and `-89.0%` vs the Official `nanolize` 51-tool plugin (`133.4k` med, `239.1k` max). Combined total tokens drop `-48.0%` vs Official `nanolize` (`1.43M` vs `2.75M`) and `-37.3%` vs Official `trailofbits/skills` (`197.5k` vs `314.9k`), while bare no-plugin Direct uses fewer combined tokens on simpler tasks (`0.56M` vs `1.24M` across 10 repos; `55.5k` vs `123.7k` on ResearchBoost; `100.0k` vs `298.3k` on Agentless) at the cost of mutating host repos before verification.
 2. **Upstream Consistency Across All 6 Integrated Upstreams** (`02_upstream_radar.svg`, `93` fair 3-way runs = `31`/arm): `NVlabs/nanolize` (`-52.0%` `agpkg` vs `-45.5%` Off vs `-45.7%` Dir [`7/8`]), `ResearchBoost-Agent` (`473.4x` med / `394.7x` geo `agpkg` vs `372.2x` Off vs `532.0x` Dir under 100-rep idle-CPU timing with matched `formulation/` hiding), `codelion/openevolve` (`70.91` [`18.73x`] `agpkg` vs `70.59` [`18.40x`] Off vs `36.11` [`2.00x`] Dir at 8 iters / `max_tokens=32768`; repo default raised `4096 -> 16384` via `AGPKG_OPENEVOLVE_MAX_TOKENS`), `OpenAutoCoder/Agentless` (`5/6` with `1` TO, `0/6` host mut vs `6/6` Off/Dir with `6/6` host mut), `trailofbits/skills` (`0.92` completed / `0.57` all with `2` TO, `-37%` total tok, 4 harnesses vs `0.93` Off [`3` TO, Claude-only]), and `oraios/serena` (`3/4` with `118` LSP calls, `1` TO, `-46.2%` peak vs `4/4` Off with `20` `.serena/` debris & `21` main MCP). Across all 6 upstreams: **`0` Debris & Failed Edits** (vs `30` Off / `17` Dir), **`0` Main MCP/Plugin Bloat** (vs `83` Off), and **`0/31` Host Mutated Before Verify** (vs `27/31` Off & Dir).
 3. **Composable `FLOW.md` Pipelines** (`03_flow_composition.svg`): Chaining focused subagents via git checkpoints on one shared worktree solves coupled objectives that single specialists fail (`0/6` -> `6/6` on 6 compact packages). On 4 realistic `~24k`-token, 20-file, 3-constraint services (`Security -> Speed -> Shrink`), 3-stage `FLOW.md` beats one-shot `Direct Combined` on speedup (`170.2x` vs `54.1x`, `3.15x` faster), compression (`-83.6%` vs `-82.7%`), peak context (`18.7k` vs `32.5k`), and hygiene (`0/4` vs `4/4` pre-verify host mutations / `67` host file edits), with a transparent cost in combined tokens (`402k` vs `200k`) and wall-clock time (`104.1s` vs `35.6s`).
-4. **Isolation & Subagent Orchestration** (`04_architecture_blueprint.svg`): Decouples env storage, ephemeral workspaces, OS sandboxes, host SHA-256 verification, and fail-closed patch landing across Claude Code, Codex CLI, DeepSeek Harness, and Antigravity without modifying host dotfiles (`183` offline tests, `0` skipped).
+4. **Isolation & Subagent Orchestration** (`04_architecture_blueprint.svg`): Decouples env storage, ephemeral workspaces, OS sandboxes, host SHA-256 verification, and fail-closed patch landing across Claude Code, Codex CLI, DeepSeek Harness, and Antigravity without modifying host dotfiles (`202` offline tests, `0` skipped).
 
 ---
 
@@ -117,6 +117,27 @@ Detailed threat model in [SECURITY.md](../SECURITY.md):
 | `flow/compiler.py` | Compiles a `.flow.md` into project-local skills across harnesses (`agpkg flow compile --harness all`). |
 | `flow/runtime.py` | Executes `[agent]`, `[workflow]` (including nested `.flow.md`), `[tool] loop` (`max=1..50`), `[tool] hook` (`after_step`, `after_loop_iter`, `before_promote`, `on_diff_changed` using `git diff --numstat`), and zero-LLM `[tool] gate::freeze\|verify\|checkpoint\|rollback` on one shared worktree. `main_agent:` clauses run on the read-only `verifier` agent. |
 | `flow/html_compiler.py` | Round-trip compiler between `.flow.md` and an offline Draw.io-style HTML canvas (`agpkg flow render` / `decompile`). |
+| `flow/workspace.py` | Fixed project-local registry workspace (`built-in/` + `custom/{markdown,webui}/`) and SHA-256-tracked bidirectional `agpkg flow sync`. |
+
+### Fixed Registry Workspace & Bidirectional Markdown ↔ WebUI Sync
+
+`agpkg quickstart` and `agpkg flow sync` maintain a fixed, project-local `.agpkg/` workspace (never touching `~/.claude`, `~/.codex`, `~/.dsh`, or `~/.gemini`):
+
+```text
+<project>/.agpkg/
+├── .sync-state.json           # SHA-256 content digests of synced Markdown <-> WebUI pairs
+├── built-in/
+│   └── index.json             # Auto-generated catalog of the 6 integrated upstream agents (owner/repo + pinned SHA)
+└── custom/
+    ├── markdown/*.flow.md     # Declarative multi-agent flows authored by humans or main agents
+    └── webui/*.html           # Interactive Draw.io-style visual HTML canvases synced bidirectionally
+```
+
+- **Bidirectional loop (`agpkg flow sync [--target <dir>] [--direction auto|md-to-html|html-to-md] [--with-example] [--recipes-dir <dir>] [--json]`):**
+  - `md-to-html` compiles `custom/markdown/<name>.flow.md` → `custom/webui/<name>.html` via `compile_flow_html`.
+  - `html-to-md` decompiles visual edits from `custom/webui/<name>.html` → `custom/markdown/<name>.flow.md` via `decompile_flow_html`.
+  - `auto` (default) compares SHA-256 content hashes against `.sync-state.json` rather than relying on filesystem mtimes alone: unchanged pairs are skipped cleanly (`noop`), single-sided changes propagate in the modified direction, and two-sided edits fail closed with a conflict error until resolved with an explicit `--direction`.
+- **Workflow integration:** Humans or main agents write or update `.flow.md` in `custom/markdown/`, open `custom/webui/<name>.html` in any browser to inspect or edit nodes visually, and re-run `agpkg flow sync`. Executing `agpkg flow run` against a file inside `custom/markdown/` automatically syncs its WebUI counterpart.
 
 ---
 

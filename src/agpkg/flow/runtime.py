@@ -57,6 +57,7 @@ from agpkg.flow.schema import (
     WorkflowStep,
     resolve_flow_ref,
 )
+from agpkg.flow.workspace import auto_sync_flow_file_if_workspace
 from agpkg.lineage import RegistryEntry, list_registry
 from agpkg.orchestrator import execute_agent_run, extract_harness_assistant_text
 from agpkg.paths import (
@@ -2355,6 +2356,13 @@ def execute_flow(
     resolved_home: Path = settings["agpkg_home"]
 
     registry = list_registry(recipes_dir=recipes_dir, agpkg_home=resolved_home)
+    if isinstance(flow_path_or_doc, (str, Path)):
+        auto_sync_flow_file_if_workspace(
+            Path(flow_path_or_doc),
+            recipes_dir=recipes_dir,
+            agpkg_home=resolved_home,
+            registry=registry,
+        )
     doc, flow_path, _ = _load_flow_input(
         flow_path_or_doc,
         agpkg_home=resolved_home,

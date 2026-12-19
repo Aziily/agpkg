@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>agpkg — Run specialist coding agents in isolation</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Crect x='5' y='8' width='8' height='16' rx='2.5' fill='%23F8FAFD'/%3E%3Cline x1='16' y1='5' x2='16' y2='27' stroke='%2326D9A3' stroke-width='2.2' stroke-dasharray='3 2'/%3E%3Crect x='19' y='8' width='8' height='16' rx='2.5' fill='%2326D9A3'/%3E%3C/svg%3E" />
-  <meta name="description" content="Give each specialist coding workflow its own environment and temporary Git worktree. Verify the result on the host before applying it." />
+  <meta name="description" content="Zero-pollution context and environment isolation for specialist coding agents, with composable multi-agent FLOW.md pipelines verified on the host." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -91,9 +91,9 @@
           <a class="mobile-nav-link" href="#overview">Overview</a>
           <a class="mobile-nav-link" href="#capabilities">Core Capabilities</a>
           <a class="mobile-nav-link" href="#mental-model">Context Isolation</a>
-          <a class="mobile-nav-link" href="#benchmarks">Benchmarks (270 runs)</a>
-          <a class="mobile-nav-link" href="#architecture">Architecture &amp; FLOW.md</a>
-          <a class="mobile-nav-link" href="#packages">Built-in Packages (12)</a>
+          <a class="mobile-nav-link" href="#benchmarks">Comparison with Official</a>
+          <a class="mobile-nav-link" href="#architecture">FLOW.md &amp; Architecture</a>
+          <a class="mobile-nav-link" href="#packages">Integrated Agents (6)</a>
           <a class="mobile-nav-link" href="#quickstart">Quickstart</a>
         </nav>
         <div class="mobile-drawer-actions">
@@ -108,7 +108,7 @@
   <main>
     <!-- ================================================================
          CHAPTER 1 · KINETIC DAYLIGHT HERO + INTERACTIVE ISOLATION STAGE
-                     + VISIBLE 38s CINEMA WINDOW + ILLUSTRATED PROOF RIBBON
+                     + FLOATING VIDEO MODAL + ILLUSTRATED PROOF RIBBON
          ================================================================ -->
     <section class="section hero-section" id="overview">
       <div class="hero-atmosphere" aria-hidden="true"></div>
@@ -119,7 +119,11 @@
           <div class="hero-copy">
             <div class="hero-eyebrow-pill">
               <span class="live-dot" aria-hidden="true"></span>
-              <span class="mono">Python 3.11+ · MIT · Claude · Codex · DSH · Antigravity</span>
+              <span class="mono hero-eyebrow-text">
+                <span class="nowrap">Python 3.11+ · MIT</span>
+                <span class="eyebrow-sep" aria-hidden="true">·</span>
+                <span class="nowrap">Claude · Codex · DSH · Antigravity</span>
+              </span>
             </div>
 
             <h1 class="hero-title">
@@ -129,7 +133,7 @@
             </h1>
 
             <p class="hero-lead">
-              Give every coding workflow its own private environment and temporary Git worktree. Verify frozen tests on the host before a single byte touches your repo.
+              Zero-pollution context &amp; environment isolation with zero extra burden on your main session — plus composable multi-agent <code>FLOW.md</code> pipelines verified on the host before a single byte touches your repo.
             </p>
 
             <!-- Primary Action: Tactile Elevated Install Command (Inline Vertically Aligned) -->
@@ -140,11 +144,11 @@
 
             <div class="hero-actions">
               <a class="btn-primary" href="#quickstart">Get started <span class="btn-arrow" aria-hidden="true">→</span></a>
-              <a class="btn-glass" href="#launch-demo" id="heroWatchCinemaLink">
+              <button class="btn-glass" id="heroWatchCinemaLink" type="button" aria-haspopup="dialog" aria-controls="demoModal">
                 <span class="play-badge" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg></span>
                 <span>Watch 38s demo</span>
-              </a>
-              <a class="link-subtle" href="#benchmarks">270 live benchmarks →</a>
+              </button>
+              <a class="link-subtle" href="#benchmarks">Comparison with Official →</a>
             </div>
           </div>
 
@@ -169,14 +173,13 @@
                   <span class="pill-progress" aria-hidden="true"></span>
                 </button>
               </div>
-              <span class="ambient-pill mono" id="heroCycleBadge" aria-live="polite">
-                <span class="ambient-dot" aria-hidden="true"></span>
-                <span>Auto-cycling</span>
-              </span>
             </div>
 
             <div class="hero-svg-stage" id="heroIsolationStage">
               <!-- Bespoke Multi-Layer Isometric/Dimensional Animated SVG injected by app.js -->
+            </div>
+            <div class="hero-mobile-stack" id="heroMobileStack" aria-label="Isolation architecture summary">
+              <!-- Crisp mobile-native stacked isolation cards (<=600px, >=13px type) injected by app.js -->
             </div>
 
             <div class="stage-telemetry-bar">
@@ -189,46 +192,8 @@
           </div>
         </div>
 
-        <!-- Visible Embedded 38s 1080p Light Demo Cinema Card -->
-        <div class="cinema-wrap" id="launch-demo">
-          <div class="cinema-ambient-glow" aria-hidden="true"></div>
-          <div class="cinema-bezel">
-            <div class="macos-chrome">
-              <div class="traffic-lights" aria-hidden="true">
-                <span class="tl tl-red"></span>
-                <span class="tl tl-yellow"></span>
-                <span class="tl tl-green"></span>
-              </div>
-              <div class="chrome-title mono">agpkg — 38s Architecture &amp; Benchmark Walkthrough · 1080p</div>
-              <div class="chrome-actions">
-                <a class="chrome-link mono" href="./assets/agpkg-launch-demo.mp4" target="_blank" rel="noopener">MP4 ↗</a>
-              </div>
-            </div>
-
-            <div class="cinema-viewport" id="cinemaViewport">
-              <video id="launchVideo" playsinline preload="metadata" poster="./assets/agpkg-launch-poster.png" aria-label="agpkg 38-second product walkthrough video">
-                <source src="./assets/agpkg-launch-demo.mp4" type="video/mp4" />
-              </video>
-              <button class="cinema-play-overlay" id="cinemaPlayOverlay" type="button" aria-label="Play 38-second walkthrough video">
-                <span class="cinema-play-orb">
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,4 21,12 7,20"/></svg>
-                </span>
-                <span class="cinema-play-caption">Play 38s walkthrough</span>
-              </button>
-            </div>
-
-            <div class="cinema-chapters" id="cinemaChapters" role="group" aria-label="Video chapters">
-              <button class="chapter-pill active" data-seek="0" type="button"><span class="mono ch-time">0:00</span> Overview</button>
-              <button class="chapter-pill" data-seek="7" type="button"><span class="mono ch-time">0:07</span> Isolation</button>
-              <button class="chapter-pill" data-seek="15" type="button"><span class="mono ch-time">0:15</span> 6 Upstreams</button>
-              <button class="chapter-pill" data-seek="23" type="button"><span class="mono ch-time">0:23</span> FLOW.md</button>
-              <button class="chapter-pill" data-seek="31" type="button"><span class="mono ch-time">0:31</span> Quickstart</button>
-            </div>
-          </div>
-        </div>
-
         <!-- 4-Metric Illustrated Proof Ribbon -->
-        <div class="proof-ribbon" id="heroStats" aria-label="Verified benchmark highlights">
+        <div class="proof-ribbon" id="heroStats" aria-label="Verified isolation and pipeline highlights">
           <div class="proof-tile">
             <div class="proof-art" aria-hidden="true">
               <svg width="44" height="44" viewBox="0 0 44 44" fill="none">
@@ -281,18 +246,17 @@
             <div class="proof-art" aria-hidden="true">
               <svg width="44" height="44" viewBox="0 0 44 44" fill="none">
                 <rect x="4" y="4" width="36" height="36" rx="11" fill="var(--tint-amber)"/>
-                <circle cx="16" cy="16" r="2.6" fill="var(--accent-verify)"/>
-                <circle cx="27" cy="15" r="2.2" fill="var(--accent-indigo)"/>
-                <circle cx="22" cy="23" r="3" fill="var(--accent-amber)"/>
-                <circle cx="15" cy="28" r="2" fill="var(--accent-blue)"/>
-                <circle cx="29" cy="27" r="2.4" fill="var(--accent-verify)"/>
-                <path d="M16 16L22 23L27 15M22 23L29 27M22 23L15 28" stroke="var(--ink-quiet)" stroke-width="1.1" opacity="0.45"/>
+                <circle cx="15" cy="22" r="3" fill="var(--accent-indigo)"/>
+                <circle cx="22" cy="15" r="2.6" fill="var(--accent-blue)"/>
+                <circle cx="29" cy="22" r="3" fill="var(--accent-verify)"/>
+                <path d="M18 22H26M17 20L20 17M24 17L27 20" stroke="var(--ink-secondary)" stroke-width="1.5" stroke-linecap="round"/>
+                <path d="M14 29H30" stroke="var(--accent-verify)" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
               </svg>
             </div>
             <div class="proof-content">
-              <div class="proof-val" data-count-final="270">270</div>
-              <div class="proof-label">Live benchmark runs</div>
-              <div class="proof-sub mono">257 core + 9 Skill + 4 @300s</div>
+              <div class="proof-val is-verify" data-count-final="3.15×">3.15×</div>
+              <div class="proof-label">FLOW.md output speedup</div>
+              <div class="proof-sub mono">170.2× vs 54.1× · −42.3% ctx</div>
             </div>
           </div>
         </div>
@@ -320,7 +284,7 @@
           <article class="bento-card bento-wide bento-tone-mint" id="bentoCapsuleCard">
             <div class="bento-canvas-head">
               <span class="bento-badge mono">$AGPKG_HOME · CONDA FOR AGENTS</span>
-              <span class="bento-phase-pill mono" id="bentoCapsulePhase">01 · PROVISION WORKTREE</span>
+              <span class="bento-phase-pill mono" id="bentoCapsulePhase">Provision worktree</span>
             </div>
             <div class="bento-art" id="bentoCapsuleSvg" aria-label="Animated exploded 3D capsule cycling through provision worktree, isolated execution, and clean teardown above untouched global dotfiles">
               <!-- Bespoke animated SVG rendered by app.js -->
@@ -465,7 +429,7 @@
     </section>
 
     <!-- ================================================================
-         CHAPTER 4 · INTERACTIVE VISUAL BENCHMARKS (ALL 270 LIVE RUNS)
+         CHAPTER 4 · COMPARISON WITH OFFICIAL (NATIVE BAR CHARTS + DEEP-DIVES)
          ================================================================ -->
     <section class="section section-benchmarks" id="benchmarks">
       <div class="container">
@@ -473,11 +437,11 @@
           <div>
             <div class="chapter-kicker">
               <span class="kicker-icon is-sky" aria-hidden="true">◫</span>
-              <span class="mono">04 · EMPIRICAL BENCHMARKS · 270 LIVE RUNS</span>
+              <span class="mono">04 · COMPARISON WITH OFFICIAL</span>
             </div>
-            <h2 class="chapter-title">Less host context.<br />Measured, honest trade-offs.</h2>
+            <h2 class="chapter-title">Official vs Skill vs Direct vs agpkg</h2>
             <p class="chapter-lead">
-              257 core runs across 6 upstreams + 9 <code>nano-coding</code> v1.1 Skill runs completing all 8 <span class="nowrap">Table-1</span> repos + 4 relaxed <code>300s</code> sensitivity recovery runs on <code>deepseek-flash</code>.
+              Measured side-by-side across six upstream specialist repos — keeping main-session context flat and your host checkout untouched until explicit apply.
             </p>
           </div>
           <div class="chapter-links mono">
@@ -488,7 +452,37 @@
           </div>
         </div>
 
-        <!-- 4A. Unified Native Benchmark Observatory (Quadrant / 8-Repo Lollipop / FLOW.md Frontier / 300s Recovery) -->
+        <!-- 4A. Dedicated Newcomer-Friendly "Comparison with Official" Native Grouped Bar Charts -->
+        <div class="official-compare-card" id="officialCompareCard">
+          <div class="oc-header">
+            <div class="oc-head-copy">
+              <div class="oc-title-row">
+                <h3 class="card-sub-title" id="ocRepoTitle">NVlabs/nanolize</h3>
+                <span class="oc-scope-pill mono" id="ocScopePill">8/8 Table-1 pure-Python repos · median · deepseek-flash</span>
+              </div>
+            </div>
+            <div class="seg-pills compact has-progress oc-tabs" id="ocUpstreamTabs" role="tablist" aria-label="Select upstream comparison">
+              <!-- 6 upstream tabs injected by app.js -->
+            </div>
+          </div>
+
+          <div class="oc-metrics-grid" id="ocMetricsGrid">
+            <!-- 3 animated grouped horizontal bar-chart panels rendered by app.js -->
+          </div>
+
+          <div class="oc-takeaway-bar">
+            <span class="t-dot is-emerald" aria-hidden="true"></span>
+            <span class="oc-takeaway-text" id="ocTakeawayText"></span>
+            <span class="mono oc-provenance-note">Verified benchmark JSON</span>
+          </div>
+        </div>
+
+        <!-- Secondary Deep-Dive Visual Divider -->
+        <div class="deepdive-divider mono">
+          <span>DEEP-DIVE VISUALIZATIONS · EFFICIENCY QUADRANT · FLOW.MD FRONTIER · 300S RECOVERY · RADAR</span>
+        </div>
+
+        <!-- 4B. Secondary Deep-Dive Benchmark Observatory (Quadrant / 8-Repo Lollipop / FLOW.md Frontier / 300s Recovery) -->
         <div class="bench-exhibit-card" id="benchmarkObservatory">
           <div class="exhibit-bar">
             <div class="seg-pills" id="benchViewTabs" role="tablist" aria-label="Benchmark visualization view">
@@ -595,7 +589,7 @@
             </div>
             <div class="tradeoff-item">
               <h4>Single-model &amp; Skill scope caveats</h4>
-              <p>All 270 live runs use <code>deepseek-flash</code> at <code>N=1</code>/prompt (4 tight-cap timeouts recovered cleanly under <code>300s</code>: <code>Agentless 6/6</code>, <code>Serena 4/4</code>, <code>trailofbits 0.897 F1</code> with <code>1</code> decoy FP on <code>repo4</code>). <code>nano-coding</code> Skill v1.1 targets greenfield/general coding rather than brownfield token compression.</p>
+              <p>All recorded runs (257 core + 9 v1.1 Skill + 4 relaxed <code>300s</code> runs) use <code>deepseek-flash</code> at <code>N=1</code>/prompt (4 tight-cap timeouts recovered cleanly under <code>300s</code>: <code>Agentless 6/6</code>, <code>Serena 4/4</code>, <code>trailofbits 0.897 F1</code> with <code>1</code> decoy FP on <code>repo4</code>). <code>nano-coding</code> Skill v1.1 targets greenfield/general coding rather than brownfield token compression.</p>
             </div>
             <div class="tradeoff-item">
               <h4>Platform sandbox coverage</h4>
@@ -625,7 +619,7 @@
     </section>
 
     <!-- ================================================================
-         CHAPTER 5 · LUMINOUS ARCHITECTURE BLUEPRINT & FLOW.MD STUDIO
+         CHAPTER 5 · FLOW.MD PIPELINES, BIDIRECTIONAL SYNC & TRUST BLUEPRINT
          ================================================================ -->
     <section class="section section-architecture" id="architecture">
       <div class="container">
@@ -633,11 +627,11 @@
           <div>
             <div class="chapter-kicker">
               <span class="kicker-icon is-emerald" aria-hidden="true">❖</span>
-              <span class="mono">05 · LUMINOUS BLUEPRINT &amp; FLOW.MD STUDIO</span>
+              <span class="mono">05 · FLOW.MD &amp; ARCHITECTURE</span>
             </div>
-            <h2 class="chapter-title">A trust boundary you can inspect</h2>
+            <h2 class="chapter-title">Composable <code>FLOW.md</code> pipelines.<br />A trust boundary you can inspect.</h2>
             <p class="chapter-lead">
-              Watch <code>flows/dev-ship-loop.flow.md</code> auto-choreograph across all 6 stages in sync with glowing architectural halos — hover any layer or line to pause and inspect.
+              <code>FLOW.md</code> is a plain, declarative Markdown pipeline that chains isolated <code>[agent]</code> roles, upstream <code>[workflow]</code> specialists, and deterministic <code>[tool]</code> gates on one shared git worktree — with automatic git checkpoints and rollback on failure.
             </p>
           </div>
           <div class="chapter-links mono">
@@ -645,6 +639,72 @@
           </div>
         </div>
 
+        <!-- 5A. Crystal-Clear FLOW.md Primer + Fixed Registry & Bidirectional Markdown ⇄ WebUI Sync Card -->
+        <div class="flow-sync-card" id="flowSyncShowcase">
+          <div class="flow-sync-head">
+            <div class="flow-sync-intro">
+              <div class="flow-primitives-row mono">
+                <span class="prim-pill is-indigo">[agent] isolated RO/RW role</span>
+                <span class="prim-pill is-sky">[workflow] upstream specialist</span>
+                <span class="prim-pill is-emerald">[tool] deterministic freeze · loop · verify</span>
+              </div>
+              <h3 class="card-sub-title">Fixed Workspace Registry &amp; Bidirectional Markdown ⇄ WebUI Sync</h3>
+              <p class="card-sub-desc">
+                Humans and main agents author readable <code>.flow.md</code> files while inspecting or editing the exact same graph visually in an offline HTML canvas — synced round-trip via <code class="nowrap">agpkg flow sync</code>.
+              </p>
+            </div>
+            <div class="sync-registry-bar mono" aria-label="Fixed workspace registry directory layout">
+              <span class="reg-root">.agpkg/</span>
+              <span class="reg-node is-builtin">built-in/index.json <em>6 agents</em></span>
+              <span class="reg-sep">·</span>
+              <span class="reg-node is-md">custom/markdown/*.flow.md</span>
+              <span class="reg-arrow" aria-hidden="true">⇄</span>
+              <span class="reg-node is-ui">custom/webui/*.html</span>
+            </div>
+          </div>
+
+          <div class="sync-split-grid">
+            <!-- Left: Clean Markdown Flow Source -->
+            <div class="sync-pane sync-md-pane">
+              <div class="sync-pane-bar mono">
+                <span class="sync-file-pill is-md">custom/markdown/dev-ship-loop.flow.md</span>
+                <span class="sync-pane-hint">Markdown source</span>
+              </div>
+              <ol class="sync-md-lines mono" id="syncMdLines" aria-label="Declarative FLOW.md source lines">
+                <!-- Interactive synced Markdown lines rendered by app.js -->
+              </ol>
+            </div>
+
+            <!-- Center: Animated Bidirectional Sync Bridge -->
+            <div class="sync-bridge-col" id="syncBridgeCol">
+              <button class="sync-cmd-badge mono" id="syncDirectionBtn" type="button" title="Toggle sync direction preview">
+                <span class="sync-cmd-name">agpkg flow sync</span>
+                <span class="sync-cmd-sub" id="syncDirectionLabel">render ⇄ decompile</span>
+              </button>
+              <div class="sync-bridge-svg" id="syncBridgeSvg" aria-hidden="true">
+                <!-- Animated opposing arrows SVG rendered by app.js -->
+              </div>
+            </div>
+
+            <!-- Right: Synchronized Live Visual Node Canvas (WebUI) -->
+            <div class="sync-pane sync-canvas-pane">
+              <div class="sync-pane-bar mono">
+                <span class="sync-file-pill is-ui">custom/webui/dev-ship-loop.html</span>
+                <span class="sync-pane-hint">Visual node canvas</span>
+              </div>
+              <div class="sync-canvas-host" id="syncCanvasHost" aria-label="Live synchronized WebUI visual node graph">
+                <!-- Interactive SVG node canvas rendered by app.js -->
+              </div>
+            </div>
+          </div>
+
+          <div class="sync-foot-bar">
+            <span class="sync-foot-status" id="syncActiveExplain"></span>
+            <span class="mono sync-foot-tag">100% round-trip AST · zero lock-in</span>
+          </div>
+        </div>
+
+        <!-- 5B. Orthographic Trust-Boundary Blueprint & Live Execution Studio -->
         <div class="studio-shell" id="architectureStudio">
           <div class="studio-topbar">
             <div class="seg-pills" id="bpLayerPills" role="tablist" aria-label="Select architecture layer">
@@ -655,11 +715,6 @@
               <button class="seg-pill" data-bp-layer="gate" type="button">SHA-256 Gate</button>
               <button class="seg-pill" data-bp-layer="flow" type="button">FLOW.md Engine</button>
             </div>
-
-            <span class="ambient-pill mono" id="studioCycleBadge" aria-live="polite">
-              <span class="ambient-dot" aria-hidden="true"></span>
-              <span>Live stage sync</span>
-            </span>
           </div>
 
           <div class="studio-split">
@@ -707,7 +762,7 @@
     </section>
 
     <!-- ================================================================
-         CHAPTER 6 · VISUAL PACKAGE GALLERY & ANIMATED WORKFLOW GRAPH
+         CHAPTER 6 · INTEGRATED UPSTREAM SPECIALIST AGENTS (6 UNIFIED REPOS)
          ================================================================ -->
     <section class="section section-packages" id="packages">
       <div class="container">
@@ -715,27 +770,27 @@
           <div>
             <div class="chapter-kicker">
               <span class="kicker-icon is-indigo" aria-hidden="true">⬢</span>
-              <span class="mono">06 · BUILT-IN PACKAGE GALLERY · 12 INSTRUMENTS</span>
+              <span class="mono">06 · INTEGRATED SPECIALIST AGENTS</span>
             </div>
-            <h2 class="chapter-title">Specialist workflows, ready to run</h2>
+            <h2 class="chapter-title">Six open-source specialists, ready to run</h2>
             <p class="chapter-lead">
-              11 curated recipes and 1 environment-scoped LSP tool pack. Every upstream package pins an exact 40-character Git SHA inside <code>$AGPKG_HOME</code>.
+              Every integrated upstream repository pins an exact 40-character Git SHA inside <code>$AGPKG_HOME</code> with isolated dependencies and zero global dotfile edits.
             </p>
           </div>
           <div class="pkg-filter-controls">
-            <div class="seg-pills compact" id="pkgCategoryPills" role="tablist" aria-label="Filter packages by category">
-              <button class="seg-pill active" data-pkg-cat="all" type="button">All (12)</button>
+            <div class="seg-pills compact" id="pkgCategoryPills" role="tablist" aria-label="Filter integrated agents by category">
+              <button class="seg-pill active" data-pkg-cat="all" type="button">All (6)</button>
               <button class="seg-pill" data-pkg-cat="optimize" type="button">Optimize</button>
               <button class="seg-pill" data-pkg-cat="build" type="button">Build</button>
               <button class="seg-pill" data-pkg-cat="verify" type="button">Verify</button>
-              <button class="seg-pill" data-pkg-cat="tool" type="button">LSP Tool</button>
+              <button class="seg-pill" data-pkg-cat="code-nav" type="button">Code-Nav</button>
             </div>
           </div>
         </div>
 
-        <!-- 12 Visual Package Cards Grid -->
-        <div class="pkg-cards-grid" id="pkgCardsGrid" role="listbox" aria-label="Select a built-in package">
-          <!-- 12 distinctly illustrated cards rendered by app.js -->
+        <!-- 6 Integrated Upstream Specialist Cards (3x2 Desktop / 2x3 Tablet / 1x6 Mobile) -->
+        <div class="pkg-cards-grid" id="pkgCardsGrid" role="listbox" aria-label="Select an integrated upstream specialist agent">
+          <!-- 6 unified owner/repo cards rendered by app.js -->
         </div>
 
         <!-- Expanded Interactive Package Detail & Animated Workflow Stage Graph -->
@@ -813,6 +868,24 @@
             </div>
             <pre class="spotlight-cmd-pre mono" id="studioCmdCode"></pre>
           </div>
+        </div>
+
+        <!-- Subtle 1-Line Footnote for Bundled Internal Primitives -->
+        <p class="pkg-helpers-footnote">
+          Built-in local helpers (<code>brainstorm</code>, <code>coder</code>, <code>debugger</code>, <code>verifier</code>, <code>deep-code-review</code>) are bundled internally for <code>FLOW.md</code> composition.
+        </p>
+
+        <!-- Prominent Community Agent Integration CTA -->
+        <div class="community-cta-banner">
+          <div class="community-cta-copy">
+            <span class="community-cta-badge mono">OPEN-SOURCE REGISTRY</span>
+            <h3>Want another open-source specialist repo packaged in <code>agpkg</code>?</h3>
+            <p>Submit any GitHub repository URL and we will package it with a pinned 40-char SHA, isolated <code>.venv</code>, and host SHA-256 verification — or open an export PR directly.</p>
+          </div>
+          <a class="btn-primary community-cta-btn" href="https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml" target="_blank" rel="noopener">
+            <span>Request an Agent Integration</span>
+            <span class="btn-arrow" aria-hidden="true">↗</span>
+          </a>
         </div>
       </div>
     </section>
@@ -985,8 +1058,8 @@ agpkg run deep-code-review --target . --task "Audit auth flow"</pre>
           <div class="footer-col-title mono">Product</div>
           <a href="#capabilities">Visual Capabilities</a>
           <a href="#mental-model">Context Isolation</a>
-          <a href="#benchmarks">270 Live Benchmarks</a>
-          <a href="#packages">12 Built-in Packages</a>
+          <a href="#benchmarks">Comparison with Official</a>
+          <a href="#packages">6 Integrated Agents</a>
         </div>
         <div class="footer-col">
           <div class="footer-col-title mono">Documentation</div>
@@ -999,20 +1072,63 @@ agpkg run deep-code-review --target . --task "Audit auth flow"</pre>
         <div class="footer-col">
           <div class="footer-col-title mono">Community</div>
           <a href="https://github.com/Aziily/agpkg" target="_blank" rel="noopener">GitHub Repository ↗</a>
+          <a href="https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml" target="_blank" rel="noopener">Request an Agent ↗</a>
           <a href="https://github.com/Aziily/agpkg/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing ↗</a>
           <a href="https://github.com/Aziily/agpkg/blob/main/SECURITY.md" target="_blank" rel="noopener">Security Policy ↗</a>
-          <a href="#launch-demo">38s Walkthrough</a>
+          <a href="#launch-demo" id="footerWatchDemoLink">38s Walkthrough</a>
         </div>
       </div>
     </div>
   </footer>
 
+  <!-- Floating 38s Walkthrough Video Modal (Collapsed by Default; Opens on Click or #launch-demo) -->
+  <div class="modal-backdrop demo-modal-backdrop" id="demoModal" role="dialog" aria-modal="true" aria-labelledby="demoModalTitle">
+    <div class="demo-modal-card">
+      <div class="cinema-bezel">
+        <div class="macos-chrome">
+          <div class="traffic-lights" aria-hidden="true">
+            <span class="tl tl-red"></span>
+            <span class="tl tl-yellow"></span>
+            <span class="tl tl-green"></span>
+          </div>
+          <div class="chrome-title mono" id="demoModalTitle">agpkg — 38s Architecture &amp; Benchmark Walkthrough · 1080p</div>
+          <div class="chrome-actions">
+            <a class="chrome-link mono" href="./assets/agpkg-launch-demo.mp4" target="_blank" rel="noopener">MP4 ↗</a>
+            <button class="modal-close-btn" id="closeDemoModalBtn" type="button" aria-label="Close walkthrough video">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="cinema-viewport" id="cinemaViewport">
+          <video id="launchVideo" playsinline preload="metadata" poster="./assets/agpkg-launch-poster.png" aria-label="agpkg 38-second product walkthrough video">
+            <source src="./assets/agpkg-launch-demo.mp4" type="video/mp4" />
+          </video>
+          <button class="cinema-play-overlay" id="cinemaPlayOverlay" type="button" aria-label="Play 38-second walkthrough video">
+            <span class="cinema-play-orb">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,4 21,12 7,20"/></svg>
+            </span>
+            <span class="cinema-play-caption">Play 38s walkthrough</span>
+          </button>
+        </div>
+
+        <div class="cinema-chapters" id="cinemaChapters" role="group" aria-label="Video chapters">
+          <button class="chapter-pill active" data-seek="0" type="button"><span class="mono ch-time">0:00</span> Overview</button>
+          <button class="chapter-pill" data-seek="7" type="button"><span class="mono ch-time">0:07</span> Isolation</button>
+          <button class="chapter-pill" data-seek="15" type="button"><span class="mono ch-time">0:15</span> Trust Gate</button>
+          <button class="chapter-pill" data-seek="23" type="button"><span class="mono ch-time">0:23</span> Proof &amp; FLOW</button>
+          <button class="chapter-pill" data-seek="31" type="button"><span class="mono ch-time">0:31</span> Quickstart</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Cmd+K Search Modal -->
-  <div class="modal-backdrop" id="searchModal" role="dialog" aria-modal="true" aria-label="Search packages and sections">
+  <div class="modal-backdrop" id="searchModal" role="dialog" aria-modal="true" aria-label="Search integrated agents and sections">
     <div class="search-modal">
       <div class="search-input-wrap">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input class="search-input" id="searchInput" type="text" placeholder="Search 12 packages, benchmarks, boundaries, FLOW.md…" autocomplete="off" />
+        <input class="search-input" id="searchInput" type="text" placeholder="Search 6 specialist agents, Official comparison, FLOW.md…" autocomplete="off" />
         <kbd class="kbd mono">ESC</kbd>
       </div>
       <div class="search-results" id="searchResults" role="listbox" aria-label="Search results"></div>

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agpkg.errors import RecipeValidationError
-from agpkg.paths import get_agpkg_home
+from agpkg.paths import get_agpkg_home, get_flow_workspace_dir
 
 if TYPE_CHECKING:
     from agpkg.schema import HarnessName
@@ -247,6 +247,7 @@ def run_quickstart(
     """Initialize project-local agpkg harness entrypoints and return 1-prompt onboarding info."""
     from agpkg.adapters.base import guard_not_home_target
     from agpkg.bootloader import init_harness
+    from agpkg.flow.workspace import init_flow_workspace
     from agpkg.lineage import list_registry
 
     root = guard_not_home_target(Path(target_root))
@@ -272,6 +273,12 @@ def run_quickstart(
     )
 
     registry = list_registry(recipes_dir=recipes_dir, agpkg_home=resolved_home)
+    flow_workspace = init_flow_workspace(
+        get_flow_workspace_dir(root),
+        recipes_dir=recipes_dir,
+        agpkg_home=resolved_home,
+        registry=registry,
+    )
     recipe_coords = [entry.coord for entry in registry]
     prompts = build_one_prompt_templates(
         root,
@@ -288,6 +295,7 @@ def run_quickstart(
         "detected_harnesses": detected,
         "selected_harnesses": list(selected),
         "generated_files": generated_files,
+        "flow_workspace": flow_workspace,
         "available_recipes_count": len(registry),
         "available_recipes": recipe_coords,
         "one_prompt_templates": prompts,

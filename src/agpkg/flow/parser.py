@@ -61,7 +61,7 @@ def _format_code_span(text: str) -> str:
     ticks = "``"
     while ticks in text:
         ticks += "`"
-    if text.startswith("`") or text.endswith("`") or text.startswith(" ") or text.endswith(" "):
+    if text.startswith(("`", " ")) or text.endswith(("`", " ")):
         return f"{ticks} {text} {ticks}"
     return f"{ticks}{text}{ticks}"
 

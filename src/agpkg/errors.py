@@ -37,3 +37,13 @@ class RunStateError(AgpkgError):
     """Raised on invalid run_id lookup or disallowed state machine transition."""
 
     exit_code: int = 6
+
+
+class FlowSyncConflictError(AgpkgError):
+    """Raised when both Markdown and WebUI HTML changed since the last workspace sync."""
+
+    exit_code: int = 7
+
+    def __init__(self, message: str, *, conflicts: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.conflicts: list[str] = list(conflicts or [])

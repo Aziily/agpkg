@@ -19,6 +19,7 @@ from agpkg.paths import (
     atomic_write_text,
     dedupe_preserve_order,
     get_agpkg_home,
+    get_flow_workspace_dir,
     run_dir_for,
     sanitize_json_value,
     validate_run_id,
@@ -56,6 +57,7 @@ def _lazy_callable(module_name: str, attr_name: str) -> Any:
 
 
 get_adapter = _lazy_callable("agpkg.adapters", "get_adapter")
+guard_not_home_target = _lazy_callable("agpkg.adapters.base", "guard_not_home_target")
 init_harness = _lazy_callable("agpkg.bootloader", "init_harness")
 render_boot_md = _lazy_callable("agpkg.bootloader", "render_boot_md")
 resolve_role_max_turns = _lazy_callable("agpkg.bootloader", "resolve_role_max_turns")
@@ -74,6 +76,7 @@ detect_flow_cycles = _lazy_callable("agpkg.flow.parser", "detect_flow_cycles")
 format_flow_md = _lazy_callable("agpkg.flow.parser", "format_flow_md")
 load_flow_md = _lazy_callable("agpkg.flow.parser", "load_flow_md")
 execute_flow = _lazy_callable("agpkg.flow.runtime", "execute_flow")
+sync_flow_workspace = _lazy_callable("agpkg.flow.workspace", "sync_flow_workspace")
 check_derivative_drift = _lazy_callable("agpkg.lineage", "check_derivative_drift")
 derive_recipe = _lazy_callable("agpkg.lineage", "derive_recipe")
 get_lineage_tree = _lazy_callable("agpkg.lineage", "get_lineage_tree")
@@ -153,7 +156,10 @@ project_app = typer.Typer(
 )
 flow_app = typer.Typer(
     name="flow",
-    help="Validate, format, render, decompile, compile, and run composable FLOW.md workflows.",
+    help=(
+        "Validate, format, render, decompile, compile, sync, "
+        "and run composable FLOW.md workflows."
+    ),
     no_args_is_help=True,
 )
 _PANEL_CORE = "Core Workflow (Start Here)"
@@ -2771,6 +2777,67 @@ def flow_compile_cmd(
             for h_name, proto_text in compiled.items():
                 typer.echo(f"===== {h_name} =====")
                 typer.echo(proto_text, nl=False)
+
+
+@flow_app.command("sync")
+def flow_sync_cmd(
+    target: Annotated[
+        Path,
+        typer.Option(
+            "--target",
+            help="Target project directory (initializes/syncs <target>/.agpkg; refuses $HOME).",
+        ),
+    ] = Path("."),
+    direction: str = typer.Option(
+        "auto",
+        "--direction",
+        help="Sync direction: auto | md-to-html | html-to-md.",
+    ),
+    with_example: bool = typer.Option(
+        False,
+        "--with-example",
+        help="Seed a starter flow in custom/markdown/starter.flow.md if not present.",
+    ),
+    recipes_dir: Annotated[
+        Path | None,
+        typer.Option("--recipes-dir", help="Optional override for recipes/ root directory."),
+    ] = None,
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Initialize & bidirectionally sync custom/markdown/*.flow.md <-> custom/webui/*.html."""
+    try:
+        raw_target = target.expanduser()
+        if raw_target.is_symlink():
+            raise RecipeValidationError(f"Refusing symlinked flow workspace target: {raw_target}")
+        resolved_target = guard_not_home_target(raw_target)
+        if raw_target.name != ".agpkg" and (raw_target / ".agpkg").is_symlink():
+            raise RecipeValidationError(
+                f"Refusing symlinked flow workspace root: {raw_target / '.agpkg'}"
+            )
+        ws_root = get_flow_workspace_dir(resolved_target)
+        result = sync_flow_workspace(
+            ws_root,
+            direction=direction.strip().lower(),
+            with_example=with_example,
+            recipes_dir=recipes_dir,
+        )
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(result)
+    else:
+        counts = result["counts"]
+        typer.echo(
+            f"[OK] flow workspace synced at {result['workspace_root']} "
+            f"(built-in={result['built_in_agents_count']}, "
+            f"md->html={counts['md_to_html']}, "
+            f"html->md={counts['html_to_md']}, "
+            f"noop={counts['noop']})"
+        )
+        for item in result["synced"]:
+            typer.echo(f"  [{item['action']}] {item['name']}")
 
 
 @flow_app.command("run")

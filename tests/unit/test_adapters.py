@@ -492,7 +492,7 @@ def test_codex_mcp_merge_preserves_user_secrets_and_aot_rules(tmp_path: Path) ->
     assert restored["custom_hooks"] == [{"event": "post_tool"}]
 
 
-def test_dsh_adapter_plugins_overlay_and_headless_command(tmp_path: Path) -> None:
+def test_dsh_adapter_plugins_overlay_and_headless_command() -> None:
     # 1. Readonly plugin stripping
     ro = {
         p["name"]: p

@@ -5,7 +5,7 @@ contact_links:
     about: Report sandbox escapes, credential leaks, or verification bypasses privately — never open a public issue.
   - name: Interactive Docs & Architecture Observatory
     url: https://aziily.github.io/agpkg/
-    about: Browse animated architecture diagrams, curated workflows, and 113-run benchmark results.
+    about: Browse animated architecture diagrams, curated workflows, and empirical benchmark results.
   - name: Architecture Guide & Community Roadmap
     url: https://github.com/Aziily/agpkg/blob/main/docs/ROADMAP.md
     about: Check planned agent integrations (SWE-agent, Aider, OpenHands), harness adapters, and 0.2.x milestones before opening an issue.
