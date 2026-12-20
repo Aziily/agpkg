@@ -1,6 +1,6 @@
 # Harness Adapter Authoring Guide
 
-This guide explains how to implement a new `HarnessAdapter` in `agpkg` so any coding agent harness (for example **Cursor**, **Windsurf**, **OpenCode**, or **Gemini CLI**) can run `agpkg` Workflow Agents with zero host dotfile pollution, role-scoped tool isolation, and deterministic cleanup.
+This guide explains how to implement a new `HarnessAdapter` in `agpkg` so any coding agent harness (for example **Windsurf**, **Aider**, or **Gemini CLI**) can run `agpkg` Workflow Agents with zero host dotfile pollution, role-scoped tool isolation, and deterministic cleanup.
 
 ---
 
@@ -17,8 +17,10 @@ This guide explains how to implement a new `HarnessAdapter` in `agpkg` so any co
 | `src/agpkg/quickstart.py` | Add binary detection probes in `ALL_HARNESSES` / `_HARNESS_PROBES` |
 | `src/agpkg/runner.py` & `src/agpkg/sandbox.py` | Allow project-local directory pruning in `_prune_empty_harness_parents()`, register restore manifest filenames in `_FORBIDDEN_SECRET_FILENAMES`, and mask the harness's global host dotdir in `_HOST_HIDDEN_DOTDIRS` |
 
-Use the four built-in adapters as reference implementations:
+Use the six built-in adapters as reference implementations:
 - **Markdown + YAML frontmatter + JSON MCP**: `src/agpkg/adapters/claude.py` (`.claude/agents/*.md`, `.mcp.json`)
+- **OpenCode Markdown + YAML `permission` rules + `opencode.json` local MCP**: `src/agpkg/adapters/opencode.py` (`.opencode/agents/*.md`, `opencode.json`, `AGENTS.md`)
+- **Cursor Markdown + MDC rules + `.cursor/mcp.json`**: `src/agpkg/adapters/cursor.py` (`.cursor/agents/*.md`, `.cursor/rules/agpkg.mdc`, `.cursor/mcp.json`)
 - **Per-agent directories + strict tool allowlist + JSON MCP**: `src/agpkg/adapters/agy.py` (`.agents/agents/<name>/agent.md`, `.agents/mcp_config.json`)
 - **TOML role definitions + TOML MCP section merge/restore**: `src/agpkg/adapters/codex.py` (`.codex/agents/*.toml`, `.codex/config.toml`)
 - **Overlay YAML + headless runner command**: `src/agpkg/adapters/dsh.py` (`.dsh/`)

@@ -30,7 +30,7 @@ IntegrationMode = Literal[
 WorkspaceMode = Literal["git-worktree", "ro-snapshot", "dedicated-dir"]
 SandboxMode = Literal["native", "none"]
 ModelTier = Literal["fast", "balanced", "strong"]
-HarnessName = Literal["claude", "agy", "codex", "dsh"]
+HarnessName = Literal["claude", "agy", "codex", "dsh", "opencode", "cursor"]
 RecipeTier = Literal["verified_live", "install_tested", "experimental"]
 
 

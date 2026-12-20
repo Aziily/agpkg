@@ -8,8 +8,8 @@ window.AGPKG_SITE_DATA = {
   repoUrl: "https://github.com/Aziily/agpkg",
   stats: {
     integratedUpstreams: 6,
-    harnesses: 4,
-    offlineTests: 202,
+    harnesses: 6,
+    offlineTests: 210,
     liveBenchRuns: 270,
     coreBenchRuns: 257,
     fairThreeWayRuns: 93,
@@ -22,7 +22,9 @@ window.AGPKG_SITE_DATA = {
       repo: "NVlabs/nanolize",
       shortTab: "nanolize",
       scope: "8/8 Table-1 pure-Python repos · median · deepseek-flash",
-      takeaway: "8/8 PASS · −89.0% lower main peak vs Official (−82.6% vs Skill) · 0/8 pre-verify host edits · 0 main MCP (vs 51).",
+      scopeZh: "8/8 Table-1 纯 Python 仓库 · 中位数 · deepseek-flash",
+      takeaway: "8/8 PASS · 89.0% lower main peak vs Official (82.6% vs Skill) · 0/8 pre-verify host edits · 0 main MCP (vs 51).",
+      takeawayZh: "8/8 全部通过 · 主会话上下文峰值较官方降低 89.0%（较 Skill 降低 82.6%）· 校验前 0/8 宿主机改动 · 主会话 0 个 MCP（官方 51 个）。",
       metrics: [
         {
           title: "Code Reduction",
@@ -64,7 +66,9 @@ window.AGPKG_SITE_DATA = {
       repo: "DAGroup-PKU/ResearchBoost-Agent",
       shortTab: "ResearchBoost",
       scope: "6 numerical kernels · 10w+100r idle-CPU timing · fixed baseline",
+      scopeZh: "6 个数值计算内核 · 10 次预热 + 100 次空闲 CPU 计时 · 固定基线",
       takeaway: "6/6 PASS · 473.4× median speedup (394.7× geo) vs 372.2× Official · 13.5k main peak · 0 debris & 0/6 host edits.",
+      takeawayZh: "6/6 全部通过 · 中位加速比 473.4×（几何均值 394.7×，官方 372.2×）· 主会话峰值 13.5k · 0 残留且 0/6 宿主机改动。",
       metrics: [
         {
           title: "Median Speedup",
@@ -103,7 +107,9 @@ window.AGPKG_SITE_DATA = {
       repo: "codelion/openevolve",
       shortTab: "OpenEvolve",
       scope: "3 tasks · 8 MAP-Elites iterations · 100r idle-CPU",
+      scopeZh: "3 项任务 · 8 轮 MAP-Elites 迭代 · 100 次空闲 CPU 计时",
       takeaway: "3/3 PASS · --engine native achieves 70.91 (18.7×) with 0 main-session context, 0 debris, and SHA-256 frozen evaluator.py.",
+      takeawayZh: "3/3 全部通过 · --engine native 达到 70.91（18.7×），主会话上下文占用 0，0 残留，且 evaluator.py 由 SHA-256 冻结。",
       metrics: [
         {
           title: "Median Score (Speedup)",
@@ -142,7 +148,9 @@ window.AGPKG_SITE_DATA = {
       repo: "OpenAutoCoder/Agentless",
       shortTab: "Agentless",
       scope: "6 OSS bugs · 3-stage RO/RW · 300s sensitivity check",
+      scopeZh: "6 个开源真实缺陷 · 三阶段只读/读写分离 · 300 秒敏感性复测",
       takeaway: "6/6 PASS @300s (5/6 @150s) · 16.7k vs 22.1k main peak · tests/** SHA-256 frozen · 0/6 pre-verify host edits.",
+      takeawayZh: "300 秒上限下 6/6 通过（150 秒 5/6）· 主会话峰值 16.7k（官方 22.1k）· tests/** 由 SHA-256 冻结 · 校验前 0/6 宿主机改动。",
       metrics: [
         {
           title: "Resolved OSS Bugs",
@@ -181,7 +189,9 @@ window.AGPKG_SITE_DATA = {
       repo: "trailofbits/skills",
       shortTab: "trailofbits",
       scope: "4 repos · 14 real vulns + 12 decoys · 4 native harnesses",
-      takeaway: "0.897 micro-F1 @300s (0.92 completed @150s) · 16.0k vs 40.6k Official peak (−60.4%) · 0 main skill bloat across 4 harnesses.",
+      scopeZh: "4 个仓库 · 14 个真实漏洞 + 12 个诱饵 · 4 大原生 Harness",
+      takeaway: "0.897 micro-F1 @300s (0.92 completed @150s) · 16.0k vs 40.6k Official peak (60.4% lower) · 0 main skill bloat across 4 harnesses.",
+      takeawayZh: "300 秒下 micro-F1 达 0.897（150 秒完成项 0.92）· 主会话峰值 16.0k，较官方 40.6k 降低 60.4% · 4 大 Harness 主会话 0 技能膨胀。",
       metrics: [
         {
           title: "Audit Micro-F1",
@@ -220,7 +230,9 @@ window.AGPKG_SITE_DATA = {
       repo: "oraios/serena",
       shortTab: "Serena",
       scope: "4 multi-file AST refactors · 21 Pyright LSP tools",
-      takeaway: "4/4 PASS @300s with 123 real Pyright LSP calls · 20.4k vs 37.9k Official peak (−46.2%) · 0 .serena/ debris & 0 main MCP.",
+      scopeZh: "4 项跨文件 AST 重构 · 21 个 Pyright LSP 工具",
+      takeaway: "4/4 PASS @300s with 123 real Pyright LSP calls · 20.4k vs 37.9k Official peak (46.2% lower) · 0 .serena/ debris & 0 main MCP.",
+      takeawayZh: "300 秒下 4/4 通过，实测 123 次 Pyright LSP 调用 · 主会话峰值 20.4k，较官方 37.9k 降低 46.2% · 0 个 .serena/ 残留且主会话 0 MCP。",
       metrics: [
         {
           title: "Refactors & Real LSP",
@@ -469,7 +481,7 @@ window.AGPKG_SITE_DATA = {
       { id: "debris", label: "Workspace Hygiene", formula: "round(50 × (1 − host_mut/31) + 50 × max(0, 1 − debris/30)). Official: 6, Direct: 28, agpkg: 100." },
       { id: "mcp", label: "Zero MCP Bloat", formula: "round(100 × (1 − main_session_mcp_and_skill_entries / 83))." },
       { id: "flow", label: "Multi-Stage Output", formula: "Suite 5C optimized-output speedup ratio relative to agpkg 170.2× (separate multi-constraint suite)." },
-      { id: "portability", label: "4-Harness Port.", formula: "Verified native harness coverage across Claude, Codex, DSH, and Antigravity." },
+      { id: "portability", label: "6-Harness Port.", formula: "Native subagent compilation across Claude Code, Codex CLI, OpenCode, Cursor (CLI verified), DSH, and Antigravity." },
     ],
     arms: {
       agpkg: {
@@ -480,7 +492,7 @@ window.AGPKG_SITE_DATA = {
         fillOpacity: 0.18,
         dash: "",
         values: [86, 93, 100, 100, 100, 100],
-        summary: "Bounded main context (13.5k–20.4k), 0 debris, 0 main MCP bloat, 0/31 pre-verify host mutations, and 4/4 native harnesses. Under relaxed 300s caps, all 4 previously timed-out cases complete cleanly.",
+        summary: "Bounded main context (13.5k–20.4k), 0 debris, 0 main MCP bloat, 0/31 pre-verify host mutations, and 6 native harness adapters (5 live E2E + Cursor CLI verified). Under relaxed 300s caps, all 4 previously timed-out cases complete cleanly.",
       },
       official: {
         id: "official",

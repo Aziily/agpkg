@@ -99,9 +99,439 @@
   }
 
   // =========================================================================
-  // 1. LIGHT-MODE-DEFAULT THEME TOGGLE & MOBILE DRAWER
+  // 1. LIGHT-MODE-DEFAULT THEME TOGGLE, BILINGUAL I18N (EN | 中) & DRAWER
   // =========================================================================
   const THEME_KEY = "agpkg-site-theme-v4";
+  const LANG_KEY = "agpkg-site-lang";
+  let currentLang = "en";
+  try {
+    const savedLang = localStorage.getItem(LANG_KEY);
+    if (savedLang === "zh" || savedLang === "en") currentLang = savedLang;
+  } catch {}
+
+  const I18N = {
+    en: {
+      "nav.capabilities": "Capabilities",
+      "nav.benchmarks": "Benchmarks",
+      "nav.architecture": "Architecture",
+      "nav.packages": "Packages",
+      "nav.quickstart": "Quickstart",
+      "nav.search": "Search",
+      "mob.overview": "Overview",
+      "mob.capabilities": "Capabilities & Isolation",
+      "mob.benchmarks": "Comparison & Positioning",
+      "mob.architecture": "FLOW.md & Architecture",
+      "mob.packages": "Integrated Agents (6)",
+      "mob.quickstart": "Real Artifact & Quickstart",
+      "mob.searchBtn": "Search packages…",
+      "mob.github": "GitHub Repository ↗",
+      "hero.title": 'Run specialist<br />coding agents<br /><span class="display-accent">in isolation.</span>',
+      "hero.lead": 'Isolated environments, detached worktrees, and host <span class="nowrap">SHA&#8209;256</span> verification for specialist coding agents.',
+      "hero.ctaStart": "Get started",
+      "hero.ctaDemo": "Watch 38s demo",
+      "hero.ctaBench": "Comparison with Official →",
+      "proof.editsLabel": "Pre-verify host edits",
+      "proof.editsSub": "vs 27/31 Official &amp; Direct",
+      "proof.ctxLabel": "Median main-session peak",
+      "proof.ctxSub": "Skill 84.7k · Official 133.4k",
+      "proof.debrisLabel": "Debris & MCP bloat",
+      "proof.debrisSub": "Official: 30 files · 83 entries",
+      "proof.flowLabel": "FLOW.md output speedup",
+      "proof.flowSub": "170.2× vs 54.1×<br />−42.3% main ctx",
+      "bento.kicker": "02 · CAPABILITIES & ISOLATION",
+      "bento.title": "Everything the specialist needs.<br />Nothing your session doesn't.",
+      "bento.lead": "Private dependencies, native cross-harness subagents across 6 adapters, cryptographic host verification, and composable pipelines — engineered as physical boundaries.",
+      "bento.t1Title": "Isolated environments, zero global dotfile edits",
+      "bento.t1Desc": "Each package pins a 40-char upstream SHA and private <code>.venv</code> inside <code>$AGPKG_HOME</code>. Your <code>~/.claude</code>, <code>~/.codex</code>, <code>~/.dsh</code>, and <code>~/.gemini</code> remain completely untouched.",
+      "bento.t2Badge": "CROSS-HARNESS · 6 ADAPTERS",
+      "bento.t2Title": "One <code>agpkg.toml</code>, six native harnesses",
+      "bento.t2Desc": "Compile read-only and read-write subagents natively for Claude Code, Codex CLI, OpenCode, Cursor, DeepSeek Harness, and Antigravity without vendor lock-in.",
+      "bento.t2Micro": "5 live E2E + Cursor CLI verified",
+      "bento.t3Desc": "Frozen <code>tests/</code> are hashed with <code>O_NOFOLLOW</code> on the host. Any 1-byte mutation triggers an instant crimson <code>EXIT 5 · BLOCKED</code> verdict while your host repo stays <code>0B</code> touched.",
+      "bento.t4Title": "Chain specialists on one checkpointed worktree",
+      "bento.t4Desc": "Compose Security → Speedup → Shrink stages with deterministic <code>[tool]</code> gates and automatic checkpoint rollback — keeping main context <code>−42.3%</code> smaller.",
+      "arena.kicker": "LIVE CONTEXT-ISOLATION ARENA · PYPA/PACKAGING (128.6K TOKENS)",
+      "arena.title": "Watch what stays out of your session",
+      "arena.lead": "Recorded side-by-side on <code>pypa/packaging</code> (<code>128,589</code> source tokens · <code>5,495</code> pytest cases) vs Official 51-MCP plugin, in-session Skill, Direct prompt, or tamper attempt.",
+      "arena.tabOfficial": "Official MCP",
+      "arena.tabSkill": "nano-coding Skill",
+      "arena.tabDirect": "Direct",
+      "arena.tabTamper": "Tamper (Exit 5)",
+      "arena.leftTitle": "agpkg (Isolated Subagent)",
+      "arena.foot": "Recorded numbers from <code>suite4_nanolize_10repos</code> &amp; <code>benchmark_addendum_20261219.json</code> on <code>pypa/packaging</code>. Visual packet flow is an illustrative replay of recorded outcomes.",
+      "arena.disclosure": "Specialist subagent tokens (2.70M combined) run outside host context",
+      "bench.kicker": "03 · COMPARISON & POSITIONING",
+      "bench.title": "Official vs Skill vs Direct vs agpkg",
+      "bench.lead": "Measured side-by-side across six upstream specialist repos — keeping main-session context flat and your host checkout untouched until explicit apply.",
+      "bench.linkReport": "Full Report ↗",
+      "bench.linkPrior": "Prior Art ↗",
+      "bench.provenance": "Verified benchmark JSON",
+      "prior.kicker": "ECOSYSTEM POSITIONING · PRIOR ART",
+      "prior.title": "Why agpkg?",
+      "prior.desc": "How agpkg fills the isolated execution gap alongside skill managers, native worktrees, and workflow DSLs.",
+      "prior.docLink": "docs/PRIOR_ART.md ↗",
+      "prior.colCap": "Capability",
+      "prior.colWorktree": "Native Worktree",
+      "prior.colDsl": "Workflow DSL",
+      "prior.colAgpkgSub": "Isolated runtime",
+      "prior.r1": "Isolated <code>.venv</code> &amp; run-scoped MCP",
+      "prior.r1c1": "Global / repo scope",
+      "prior.r1c2": "Shared host env",
+      "prior.r1c3": "CI container only",
+      "prior.r1c4": "$AGPKG_HOME · 0600",
+      "prior.r2": "Cross-harness native subagents (6)",
+      "prior.r2c1": "SKILL.md prompts",
+      "prior.r2c2": "Claude Code only",
+      "prior.r2c3": "CI / custom loop",
+      "prior.r2c4": "6 native adapters",
+      "prior.r3": "Flat main-session context",
+      "prior.r3c1": "Loaded in-session",
+      "prior.r3c2": "Subagent isolated",
+      "prior.r3c3": "Separate runner",
+      "prior.r3c4": "14.7k median peak",
+      "prior.r4": 'Host-side <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> gate',
+      "prior.r4c1": "Install-time only",
+      "prior.r4c2": "Agent self-checks",
+      "prior.r4c3": "No local freeze",
+      "prior.r4c4": "EXIT 5 · 0 API keys",
+      "prior.r5": "Shared-worktree <code>FLOW.md</code> + WebUI sync",
+      "prior.r5c1": "No pipelines",
+      "prior.r5c2": "Single subagent",
+      "prior.r5c3": "No local WebUI sync",
+      "prior.r5c4": "Checkpoints + sync",
+      "prior.honest": "Complementary, not exclusive — keep lightweight skills for everyday edits, dispatch heavy specialists through <code>agpkg</code>.",
+      "prior.whenNot": "When NOT to use agpkg →",
+      "bench.divider": "DEEP-DIVE VISUALIZATIONS · EFFICIENCY QUADRANT · FLOW.md FRONTIER · 300s RECOVERY · RADAR",
+      "bench.tabQuad": "Efficiency Quadrant (8/8)",
+      "bench.tabLolli": "8-Repo Lollipop",
+      "bench.tabFlow": "FLOW.md Frontier",
+      "bench.tabRec": "300s Recovery (4/4)",
+      "bench.lolliPeak": "Main Peak",
+      "bench.lolliTot": "Combined Tokens",
+      "bench.lolliShrink": "Token Shrink %",
+      "bench.lolliDirty": "Host Edits",
+      "bench.recIntro": "Under matched <code>150s</code>/<code>180s</code> caps, 4 isolated runs timed out fail-closed. Under a relaxed <code>300s</code> cap (separate sensitivity addendum), <strong>all 4 recovered cleanly with 0 debris and 0 pre-verify host edits</strong>.",
+      "radar.title": "6-Upstream Capability Profile (93 Matched 3-Way Runs)",
+      "radar.desc": "Normalized 0–100 profile across all 6 upstreams — smoothly morphing across arms (hover or click to pin).",
+      "radar.all": "All 3 Arms",
+      "radar.official": "Official",
+      "radar.direct": "Direct",
+      "radar.formulas": "Inspect exact radar normalization formulas (benchmark_results_20261218.json)",
+      "trade.head": "COSTS & MEASURED TRADE-OFFS",
+      "trade.t1Title": "Combined tokens vs bare Direct",
+      "trade.t1Desc": "Fresh subagents cut combined tokens <code>−48.0%</code> vs Official <code>nanolize</code> and <code>−7.5%</code> vs v1.1 Skill, but spend more combined tokens than bare Direct on smaller suites (<code>Agentless</code> 298.3k vs 100.0k; <code>ResearchBoost</code> 123.7k vs 55.5k).",
+      "trade.t2Title": "Wall-clock time & Suite 5C scope (N=4)",
+      "trade.t2Desc": "Across the <code>N=4</code> realistic 24k-token services (Suite 5C), <code>FLOW.md</code> won <code>3/4</code> services with <strong>3.15× median</strong> (<code>1.57×</code> geomean) faster output (<code>170.2×</code> vs <code>54.1×</code>) at <code>−42.3%</code> main context, taking longer sequential wall-clock time (<code>104.1s</code> vs <code>35.6s</code>).",
+      "trade.t3Title": "Single-model & Skill scope caveats",
+      "trade.t3Desc": "All recorded runs (257 core + 9 v1.1 Skill + 4 relaxed <code>300s</code> runs) use <code>deepseek-flash</code> at <code>N=1</code>/prompt (4 tight-cap timeouts recovered cleanly under <code>300s</code>: <code>Agentless 6/6</code>, <code>Serena 4/4</code>, <code>trailofbits 0.897 F1</code> with <code>1</code> decoy FP on <code>repo4</code>). <code>nano-coding</code> Skill v1.1 targets greenfield/general coding rather than brownfield token compression.",
+      "trade.t4Title": "Platform sandbox coverage",
+      "trade.t4Desc": "Worktree isolation and host SHA-256 verification work identically on macOS and Linux. OS confinement uses <code>bwrap</code> on Linux (6 Docker cleanroom runs) and Seatbelt on macOS (6 deny probes).",
+      "trade.rawSummary": "Inspect complete raw numeric benchmark tables (8/8 Table-1 · 9-repo · 6-upstream · FLOW.md · 300s)",
+      "arch.kicker": "04 · FLOW.MD & ARCHITECTURE",
+      "arch.title": "Composable <code>FLOW.md</code> pipelines.<br />A trust boundary you can inspect.",
+      "arch.lead": "<code>FLOW.md</code> is a plain, declarative Markdown pipeline that chains isolated <code>[agent]</code> roles, upstream <code>[workflow]</code> specialists, and deterministic <code>[tool]</code> gates on one shared git worktree — with automatic git checkpoints and rollback on failure.",
+      "arch.guideLink": "Architecture Guide ↗",
+      "arch.syncTitle": "Fixed Workspace Registry & Bidirectional Markdown ⇄ WebUI Sync",
+      "arch.syncDesc": 'Humans and main agents author readable <code>.flow.md</code> files while inspecting or editing the exact same graph visually in an offline HTML canvas — synced round-trip via <code class="nowrap">agpkg flow sync</code>.',
+      "arch.mdHint": "Markdown source",
+      "arch.uiHint": "Visual node canvas",
+      "arch.syncTag": "100% round-trip AST · zero lock-in",
+      "arch.lAll": "All Layers",
+      "arch.lHost": "Host Process",
+      "arch.lSandbox": "OS Sandbox",
+      "arch.lGate": "SHA-256 Gate",
+      "arch.lFlow": "FLOW.md Engine",
+      "pkg.kicker": "05 · INTEGRATED SPECIALIST AGENTS",
+      "pkg.title": "Six open-source specialists, ready to run",
+      "pkg.lead": "Every integrated upstream repository pins an exact 40-character Git SHA inside <code>$AGPKG_HOME</code> with isolated dependencies and zero global dotfile edits.",
+      "pkg.catAll": "All (6)",
+      "pkg.tabGraph": "Animated Workflow Graph",
+      "pkg.tabRoles": "Roles & Isolation",
+      "pkg.tabBench": "Benchmark Notes",
+      "pkg.modeDual": "Dual-Layer",
+      "pkg.modeUp": "Upstream",
+      "pkg.benchLink": "Full benchmark report ↗",
+      "pkg.helpersNote": "Built-in local helpers (<code>brainstorm</code>, <code>coder</code>, <code>debugger</code>, <code>verifier</code>, <code>deep-code-review</code>) are bundled internally for <code>FLOW.md</code> composition.",
+      "cta.badge": "OPEN-SOURCE REGISTRY · 5 DECLARATIVE FILES",
+      "cta.title": "Want another open-source specialist packaged in <code>agpkg</code>?",
+      "cta.desc": "Submit any GitHub repository URL and we will package it with a pinned 40-char SHA, isolated <code>.venv</code>, and host SHA-256 verification — or author a package directly with just 5 declarative files and <strong>0 lines of core Python glue</strong>.",
+      "cta.btnRequest": "Request an Agent Integration",
+      "cta.btnGuide": "Authoring Guide",
+      "cta.zeroGlue": "0 lines of core Python glue",
+      "cta.f1": "roles, worktree, freeze & verify gate",
+      "cta.f2": "pinned 40-char upstream Git SHA",
+      "cta.f3": "private .venv & CLI shim setup",
+      "cta.f4": "multi-phase playbook & handoffs",
+      "cta.f5": "role-scoped system & boot templates",
+      "qs.kicker": "06 · REAL ARTIFACT & QUICKSTART",
+      "qs.title": "Inspect a verified run. Try it in 60 seconds.",
+      "qs.lead": "See real host SHA-256 verification and branch-safe diff output, then launch your first isolated run in 3 commands or 1 prompt across all 6 harnesses.",
+      "art.chromeTitle": "Real Run Artifact · pypa/packaging · optimize::nvlabs::nanolize",
+      "art.badgeClean": "HOST: 0 EDITS",
+      "art.leftHead": "01 · Run & verify",
+      "art.leftMeta": "0 API keys in verify",
+      "art.rightHead": "02 · Apply diff",
+      "art.rightMeta": "main untouched pre-verify",
+      "art.mainSafe": "main HEAD untouched · explicit merge",
+      "qs.tabTerm": "Terminal · 3 Steps",
+      "qs.tabPrompt": "Start in 1 Prompt",
+      "qs.s1Title": "Initialize repository & detect harness",
+      "qs.s2Title": "Run specialist workflow in an isolated worktree",
+      "qs.s3Title": "Verify on host, then apply explicitly to a branch",
+      "qs.s3Note": "If no defects require edits, <code>agpkg run</code> exits cleanly with an empty diff and zero workspace changes.",
+      "qs.pLead": "Paste directly into <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>OpenCode</strong>, <strong>Cursor</strong>, <strong>DeepSeek Harness</strong>, or <strong>Antigravity</strong> (replace <code>&lt;harness&gt;</code> with <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>cursor</code>, <code>dsh</code>, or <code>agy</code>):",
+      "qs.guarantee": "Project-local only — <code>~/.claude</code>, <code>~/.codex</code>, <code>~/.dsh</code>, and <code>~/.gemini</code> are never touched.",
+      "qs.footTag": "FAIL-CLOSED · EXPLICIT APPLY",
+      "qs.roadmap": "v0.2.x Roadmap: Env-scoped MCP registry · Remote recipe index · Signed OIDC PyPI releases",
+      "footer.tagline": "Isolated environments, detached worktrees, and host SHA-256 verification for specialist coding agents.",
+      "footer.colProd": "Product",
+      "footer.lCap": "Capabilities & Isolation",
+      "footer.lBench": "Comparison & Positioning",
+      "footer.lArch": "FLOW.md & Architecture",
+      "footer.lPkg": "6 Integrated Agents",
+      "footer.colDocs": "Documentation",
+      "footer.lDocArch": "Architecture ↗",
+      "footer.lDocBench": "Benchmark Report ↗",
+      "footer.lDocPrior": "Prior Art ↗",
+      "footer.lDocRoad": "Roadmap ↗",
+      "footer.colComm": "Community",
+      "footer.lGh": "GitHub Repository ↗",
+      "footer.lReq": "Request an Agent ↗",
+      "footer.lContrib": "Contributing ↗",
+      "footer.lSec": "Security Policy ↗",
+      "footer.lDemo": "38s Walkthrough",
+      "modal.title": "agpkg — 38s Architecture & Benchmark Walkthrough · 1080p",
+      "modal.play": "Play 38s walkthrough",
+      "modal.c1": "Overview",
+      "modal.c2": "Isolation",
+      "modal.c3": "Trust Gate",
+      "modal.c4": "Proof & FLOW",
+      "modal.c5": "Quickstart",
+      "search.placeholder": "Search 6 specialist agents, Official comparison, FLOW.md…",
+      "ui.copy": "Copy",
+      "ui.copied": "✓ Copied",
+      "ui.copyFailed": "Copy failed",
+      "ui.copySetup": "Copy setup & run",
+      "ui.copyPrompt": "Copy 1-prompt",
+      "ui.darkMode": "Dark mode",
+      "ui.lightMode": "Light mode",
+      "ui.toDark": "Switch to dark mode",
+      "ui.toLight": "Switch to light mode",
+      "ui.noSearch": "No matching packages or sections.",
+    },
+    zh: {
+      "nav.capabilities": "核心能力",
+      "nav.benchmarks": "对比评测",
+      "nav.architecture": "流水线架构",
+      "nav.packages": "Agent 包",
+      "nav.quickstart": "快速上手",
+      "nav.search": "搜索",
+      "mob.overview": "概览",
+      "mob.capabilities": "核心能力与上下文隔离",
+      "mob.benchmarks": "对比评测与生态定位",
+      "mob.architecture": "FLOW.md 与架构设计",
+      "mob.packages": "可用专业 Agent (6)",
+      "mob.quickstart": "真实产物与快速上手",
+      "mob.searchBtn": "搜索包或章节…",
+      "mob.github": "GitHub 仓库 ↗",
+      "hero.title": '让专业编程 Agent<br />在严格隔离中<br /><span class="display-accent">高效运行。</span>',
+      "hero.lead": '为专业编程 Agent 提供隔离环境、独立 worktree 与宿主机 <span class="nowrap">SHA&#8209;256</span> 校验。',
+      "hero.ctaStart": "立即开始",
+      "hero.ctaDemo": "观看 38 秒演示",
+      "hero.ctaBench": "与官方方案对比 →",
+      "proof.editsLabel": "校验前宿主机修改",
+      "proof.editsSub": "对比官方与直接运行 27/31 次",
+      "proof.ctxLabel": "主会话上下文中位峰值",
+      "proof.ctxSub": "Skill 84.7k · 官方 133.4k",
+      "proof.debrisLabel": "残留文件与多余 MCP 配置",
+      "proof.debrisSub": "官方 30 个残留 · 83 项配置",
+      "proof.flowLabel": "FLOW.md 产出加速比",
+      "proof.flowSub": "170.2× vs 54.1×<br />上下文减少 42.3%",
+      "bento.kicker": "02 · 核心能力与隔离边界",
+      "bento.title": "专业 Agent 所需一应俱全，<br />主会话零多余负担。",
+      "bento.lead": "私有依赖环境、6 大原生 Harness 子 Agent 编译、宿主机密码学校验与可组合流水线——全部构建为物理隔离边界。",
+      "bento.t1Title": "独立隔离环境，零全局配置文件改动",
+      "bento.t1Desc": "每个包在 <code>$AGPKG_HOME</code> 内锁定 40 位上游 SHA 与私有 <code>.venv</code>。您的 <code>~/.claude</code>、<code>~/.codex</code>、<code>~/.dsh</code> 与 <code>~/.gemini</code> 始终原封不动。",
+      "bento.t2Badge": "跨 HARNESS · 6 大原生适配",
+      "bento.t2Title": "一份 <code>agpkg.toml</code>，编译六大原生 Harness",
+      "bento.t2Desc": "无供应商锁定，原生编译只读/读写子 Agent 至 Claude Code、Codex CLI、OpenCode、Cursor、DeepSeek Harness 与 Antigravity。",
+      "bento.t2Micro": "5 个实机 E2E 验证 + Cursor CLI 验证",
+      "bento.t3Desc": "冻结的 <code>tests/</code> 由宿主机通过 <code>O_NOFOLLOW</code> 计算 SHA-256。哪怕 1 字节篡改也会立刻触发 <code>EXIT 5 · BLOCKED</code> 拦截，宿主机仓库保持 <code>0B</code> 改动。",
+      "bento.t4Title": "单 worktree 检查点串联多阶段专业 Agent",
+      "bento.t4Desc": "在同一隔离 worktree 上编排 安全修复 → 性能优化 → 代码精简，配合确定性 <code>[tool]</code> 闸门与自动回滚，主会话上下文减少 <code>42.3%</code>。",
+      "arena.kicker": "实时上下文隔离对照 · PYPA/PACKAGING (128.6K TOKENS)",
+      "arena.title": "直观看到什么被挡在主会话之外",
+      "arena.lead": "基于 <code>pypa/packaging</code>（<code>128,589</code> 源码 token · <code>5,495</code> 条 pytest 用例）实测录制，对比官方 51-MCP 插件、会话内 Skill、直接提示及篡改拦截。",
+      "arena.tabOfficial": "官方 51-MCP",
+      "arena.tabSkill": "nano-coding Skill",
+      "arena.tabDirect": "直接提示",
+      "arena.tabTamper": "篡改拦截 (Exit 5)",
+      "arena.leftTitle": "agpkg（隔离子 Agent）",
+      "arena.foot": "实测数据来自 <code>suite4_nanolize_10repos</code> 与 <code>benchmark_addendum_20261219.json</code>（<code>pypa/packaging</code>）。动态光流为实测结果的示意回放。",
+      "arena.disclosure": "子 Agent 总消耗 (2.70M) 完整隔离在主会话上下文之外",
+      "bench.kicker": "03 · 对比评测与生态定位",
+      "bench.title": "官方方案 vs Skill vs 直接提示 vs agpkg",
+      "bench.lead": "横跨 6 个上游专业仓库的同题实测——保持主会话上下文平坦，且在显式 apply 前对宿主机代码库零修改。",
+      "bench.linkReport": "完整报告 ↗",
+      "bench.linkPrior": "生态对比 ↗",
+      "bench.provenance": "已校验基准 JSON",
+      "prior.kicker": "生态定位 · 既有方案对比",
+      "prior.title": "为什么选择 agpkg？",
+      "prior.desc": "清晰定位 agpkg 如何与技能管理器、原生 worktree 和工作流 DSL 互补，填补隔离执行层空白。",
+      "prior.docLink": "docs/PRIOR_ART.md ↗",
+      "prior.colCap": "核心能力",
+      "prior.colWorktree": "原生 Worktree",
+      "prior.colDsl": "工作流 DSL",
+      "prior.colAgpkgSub": "隔离运行环境",
+      "prior.r1": "独立 <code>.venv</code> 与单次运行独享 MCP",
+      "prior.r1c1": "全局 / 仓库级注入",
+      "prior.r1c2": "共享宿主机环境",
+      "prior.r1c3": "仅限 CI 容器",
+      "prior.r1c4": "$AGPKG_HOME · 权限 0600",
+      "prior.r2": '跨 Harness <span class="nowrap">原生子 Agent (6)</span>',
+      "prior.r2c1": "仅 SKILL.md 提示",
+      "prior.r2c2": "仅限 Claude Code",
+      "prior.r2c3": "CI / 自建循环",
+      "prior.r2c4": "6 大原生适配器",
+      "prior.r3": "主会话上下文保持稳定",
+      "prior.r3c1": "直接加载至主会话",
+      "prior.r3c2": "子 Agent 隔离",
+      "prior.r3c3": "独立运行器",
+      "prior.r3c4": "峰值中位数 14.7k",
+      "prior.r4": '宿主机 <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> 闸门',
+      "prior.r4c1": "仅安装期校验",
+      "prior.r4c2": "依赖 Agent 自检",
+      "prior.r4c3": "无本地测试冻结",
+      "prior.r4c4": "EXIT 5 · 零 API 密钥",
+      "prior.r5": "共享 worktree <code>FLOW.md</code> + WebUI 同步",
+      "prior.r5c1": "无流水线编排",
+      "prior.r5c2": "单次子 Agent",
+      "prior.r5c3": "无本地 WebUI 同步",
+      "prior.r5c4": "检查点 + 双向同步",
+      "prior.honest": "互补而非互斥——日常轻量编辑继续用 Skill，重型专业 Agent 任务交给 <code>agpkg</code> 隔离调度。",
+      "prior.whenNot": "何时不该用 agpkg →",
+      "bench.divider": "深度可视化 · 效率象限 · FLOW.md 前沿 · 300 秒恢复 · 六维雷达",
+      "bench.tabQuad": "效率象限 (8/8)",
+      "bench.tabLolli": "8 仓库分布图",
+      "bench.tabFlow": "FLOW.md 前沿",
+      "bench.tabRec": "300s 恢复 (4/4)",
+      "bench.lolliPeak": "主会话峰值",
+      "bench.lolliTot": "总 Token 消耗",
+      "bench.lolliShrink": "代码精简率 %",
+      "bench.lolliDirty": "宿主机修改数",
+      "bench.recIntro": "在严格的 <code>150s</code>/<code>180s</code> 超时上限下，4 个隔离用例按 fail-closed 机制安全中止；放宽至 <code>300s</code> 敏感性复测后，<strong>全部 4 个用例干净通过，0 残留且 0 宿主机修改</strong>。",
+      "radar.title": "6 大上游能力雷达（93 场同题三方实测）",
+      "radar.desc": "覆盖全部 6 个上游仓库的 0–100 归一化画像——自动平滑切换对比各方案（悬停或点击锁定）。",
+      "radar.all": "全部三方",
+      "radar.official": "官方方案",
+      "radar.direct": "直接提示",
+      "radar.formulas": "查看雷达图精确归一化公式 (benchmark_results_20261218.json)",
+      "trade.head": "实测成本与客观权衡",
+      "trade.t1Title": "总 Token 消耗对比裸直接提示",
+      "trade.t1Desc": "全新子 Agent 比官方 <code>nanolize</code> 减少 <code>48.0%</code> 总 Token，比 v1.1 Skill 减少 <code>7.5%</code>；但在小型任务集上总消耗高于裸直接提示（<code>Agentless</code> 298.3k vs 100.0k；<code>ResearchBoost</code> 123.7k vs 55.5k）。",
+      "trade.t2Title": "串行耗时与 Suite 5C 样本范围 (N=4)",
+      "trade.t2Desc": "在 <code>N=4</code> 个 24k-token 真实服务（Suite 5C）中，<code>FLOW.md</code> 赢得 <code>3/4</code>，产出代码提速 <strong>3.15× 中位数</strong>（几何均值 <code>1.57×</code>，<code>170.2×</code> vs <code>54.1×</code>）且主上下文减少 <code>42.3%</code>，但串行总耗时更长（<code>104.1s</code> vs <code>35.6s</code>）。",
+      "trade.t3Title": "单模型与 Skill 定位说明",
+      "trade.t3Desc": "全部实测（257 场核心 + 9 场 v1.1 Skill + 4 场 <code>300s</code> 复测）均在 <code>deepseek-flash</code> 下以 <code>N=1</code> 执行（4 个紧超时用例在 <code>300s</code> 下全部恢复：<code>Agentless 6/6</code>、<code>Serena 4/4</code>、<code>trailofbits 0.897 F1</code> 含 <code>repo4</code> 上 <code>1</code> 个误报）。<code>nano-coding</code> Skill v1.1 面向绿地/通用编码而非存量仓库压缩。",
+      "trade.t4Title": "操作系统沙箱覆盖",
+      "trade.t4Desc": "Worktree 隔离与宿主机 SHA-256 校验在 macOS 与 Linux 上行为一致。OS 级隔离在 Linux 使用 <code>bwrap</code>（6 次 Docker 洁净室验证），在 macOS 使用 Seatbelt（6 项拒绝探针验证）。",
+      "trade.rawSummary": "展开完整原始实测数据表（8/8 Table-1 · 9 仓库 · 6 上游 · FLOW.md · 300s）",
+      "arch.kicker": "04 · FLOW.MD 与信任边界架构",
+      "arch.title": "可组合 <code>FLOW.md</code> 流水线。<br />清晰可审计的信任边界。",
+      "arch.lead": "<code>FLOW.md</code> 是简洁的声明式 Markdown 流水线：在同一个共享 Git worktree 上串联隔离的 <code>[agent]</code> 角色、上游 <code>[workflow]</code> 专家与确定性 <code>[tool]</code> 闸门，支持自动检查点与失败回滚。",
+      "arch.guideLink": "架构指南 ↗",
+      "arch.syncTitle": "固定工作区注册表与 Markdown ⇄ WebUI 双向同步",
+      "arch.syncDesc": '开发者与主 Agent 编写清晰的 <code>.flow.md</code> 文件，同时可在离线 HTML 画布中可视化查看与编辑同一拓扑图——通过 <code class="nowrap">agpkg flow sync</code> 双向无损同步。',
+      "arch.mdHint": "Markdown 源码",
+      "arch.uiHint": "可视化节点画布",
+      "arch.syncTag": "100% 往返 AST 同步 · 零锁定",
+      "arch.lAll": "全部层级",
+      "arch.lHost": "宿主机进程",
+      "arch.lSandbox": "OS 沙箱",
+      "arch.lGate": "SHA-256 闸门",
+      "arch.lFlow": "FLOW.md 引擎",
+      "pkg.kicker": "05 · 已集成专业 AGENT 生态",
+      "pkg.title": "六个开源专业 Agent，开箱即用",
+      "pkg.lead": "每个集成上游仓库均在 <code>$AGPKG_HOME</code> 内锁定精确 40 位 Git SHA，具备独立私有依赖且零全局配置文件改动。",
+      "pkg.catAll": "全部 (6)",
+      "pkg.tabGraph": "动态工作流拓扑",
+      "pkg.tabRoles": "角色与隔离权限",
+      "pkg.tabBench": "基准测试说明",
+      "pkg.modeDual": "双层对照",
+      "pkg.modeUp": "上游原逻辑",
+      "pkg.benchLink": "完整基准报告 ↗",
+      "pkg.helpersNote": "内置本地基础角色（<code>brainstorm</code>、<code>coder</code>、<code>debugger</code>、<code>verifier</code>、<code>deep-code-review</code>）可直接用于 <code>FLOW.md</code> 自由组合。",
+      "cta.badge": "开源注册表 · 仅需 5 个声明式文件",
+      "cta.title": "想把更多开源专业 Agent 打包进 <code>agpkg</code>？",
+      "cta.desc": "提交任意 GitHub 仓库链接，我们将为其封装 40 位 SHA 锁定、私有 <code>.venv</code> 与宿主机 SHA-256 校验——或仅用 5 个声明式文件亲自提交 PR，<strong>0 行核心 Python 胶水代码</strong>。",
+      "cta.btnRequest": "提交 Agent 集成请求",
+      "cta.btnGuide": "包编写指南",
+      "cta.zeroGlue": "0 行核心 Python 胶水代码",
+      "cta.f1": "角色权限、worktree、冻结与校验闸门",
+      "cta.f2": "锁定 40 位上游 Git 提交 SHA",
+      "cta.f3": "私有 .venv 与 CLI shim 安装脚本",
+      "cta.f4": "多阶段执行手册与角色交接规范",
+      "cta.f5": "按角色隔离的系统与启动提示模板",
+      "qs.kicker": "06 · 真实运行产物与快速上手",
+      "qs.title": "先看真实校验产物，60 秒完成首次运行。",
+      "qs.lead": "直观查看宿主机 SHA-256 校验与分支安全 Diff，然后用 3 条命令或一条提示词在 6 大 Harness 上启动你的首次隔离运行。",
+      "art.chromeTitle": "真实运行产物 · pypa/packaging · optimize::nvlabs::nanolize",
+      "art.badgeClean": "宿主机：0 改动",
+      "art.leftHead": "01 · 运行与校验",
+      "art.leftMeta": "校验期 0 API 密钥",
+      "art.rightHead": "02 · 应用 Diff",
+      "art.rightMeta": "校验前 main 零改动",
+      "art.mainSafe": "main 分支原封不动 · 显式审阅合并",
+      "qs.tabTerm": "终端 · 3 步上手",
+      "qs.tabPrompt": "一条提示词启动",
+      "qs.s1Title": "初始化仓库并自动检测 Harness",
+      "qs.s2Title": "在隔离的 worktree 中运行任务",
+      "qs.s3Title": "校验后将修改应用到独立分支",
+      "qs.s3Note": "若未发现需要修改的缺陷，<code>agpkg run</code> 将以空 Diff 干净退出，对工作区零改动。",
+      "qs.pLead": "直接粘贴至 <strong>Claude Code</strong>、<strong>Codex CLI</strong>、<strong>OpenCode</strong>、<strong>Cursor</strong>、<strong>DeepSeek Harness</strong> 或 <strong>Antigravity</strong>（将 <code>&lt;harness&gt;</code> 替换为 <code>claude</code>、<code>codex</code>、<code>opencode</code>、<code>cursor</code>、<code>dsh</code> 或 <code>agy</code>）：",
+      "qs.guarantee": "仅限当前项目目录——绝不修改 <code>~/.claude</code>、<code>~/.codex</code>、<code>~/.dsh</code> 或 <code>~/.gemini</code>。",
+      "qs.footTag": "默认失败关闭 · 显式应用",
+      "qs.roadmap": "v0.2.x 路线图：按环境隔离 MCP 注册表 · 远程配方索引 · OIDC 签名 PyPI 发布",
+      "footer.tagline": "为专业编程 Agent 提供隔离环境、独立 worktree 与宿主机 SHA-256 校验。",
+      "footer.colProd": "产品",
+      "footer.lCap": "核心能力与隔离",
+      "footer.lBench": "对比评测与定位",
+      "footer.lArch": "FLOW.md 与架构",
+      "footer.lPkg": "6 个已集成 Agent",
+      "footer.colDocs": "文档",
+      "footer.lDocArch": "架构设计 ↗",
+      "footer.lDocBench": "基准测试报告 ↗",
+      "footer.lDocPrior": "生态定位对比 ↗",
+      "footer.lDocRoad": "路线图 ↗",
+      "footer.colComm": "社区",
+      "footer.lGh": "GitHub 仓库 ↗",
+      "footer.lReq": "提交 Agent 集成请求 ↗",
+      "footer.lContrib": "贡献指南 ↗",
+      "footer.lSec": "安全策略 ↗",
+      "footer.lDemo": "38 秒产品演示",
+      "modal.title": "agpkg — 38 秒架构与基准实测演示 · 1080p",
+      "modal.play": "播放 38 秒产品演示",
+      "modal.c1": "概览",
+      "modal.c2": "环境隔离",
+      "modal.c3": "信任闸门",
+      "modal.c4": "实测与 FLOW",
+      "modal.c5": "快速上手",
+      "search.placeholder": "搜索 6 个专业 Agent、官方对比、FLOW.md…",
+      "ui.copy": "复制",
+      "ui.copied": "✓ 已复制",
+      "ui.copyFailed": "复制失败",
+      "ui.copySetup": "复制安装与运行",
+      "ui.copyPrompt": "复制单提示词",
+      "ui.darkMode": "深色模式",
+      "ui.lightMode": "浅色模式",
+      "ui.toDark": "切换到深色模式",
+      "ui.toLight": "切换到浅色模式",
+      "ui.noSearch": "没有匹配的包或章节。",
+    },
+  };
+
+  const t = (key) => (I18N[currentLang] && I18N[currentLang][key]) || (I18N.en && I18N.en[key]) || key;
+
   const themeBtn = $("#themeToggleBtn");
   const themeLabel = $("#themeToggleLabel");
   const mobileThemeBtn = $("#mobileThemeBtn");
@@ -109,8 +539,8 @@
   const applyTheme = (theme) => {
     const resolved = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", resolved);
-    if (themeLabel) themeLabel.textContent = resolved === "dark" ? "Switch to light mode" : "Switch to dark mode";
-    if (mobileThemeBtn) mobileThemeBtn.textContent = resolved === "dark" ? "Light mode" : "Dark mode";
+    if (themeLabel) themeLabel.textContent = resolved === "dark" ? t("ui.toLight") : t("ui.toDark");
+    if (mobileThemeBtn) mobileThemeBtn.textContent = resolved === "dark" ? t("ui.lightMode") : t("ui.darkMode");
     try { localStorage.setItem(THEME_KEY, resolved); } catch {}
   };
 
@@ -127,6 +557,66 @@
   };
   if (themeBtn) themeBtn.addEventListener("click", toggleTheme);
   if (mobileThemeBtn) mobileThemeBtn.addEventListener("click", toggleTheme);
+
+  const mobileLangBtn = $("#mobileLangBtn");
+  const langListeners = [];
+  function applyLanguage(lang) {
+    currentLang = lang === "zh" ? "zh" : "en";
+    document.documentElement.setAttribute("data-lang", currentLang);
+    document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
+    try { localStorage.setItem(LANG_KEY, currentLang); } catch {}
+
+    $$("[data-set-lang]").forEach((btn) => {
+      const on = btn.getAttribute("data-set-lang") === currentLang;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (mobileLangBtn) {
+      mobileLangBtn.textContent = currentLang === "zh" ? "Switch to English" : "切换中文 (ZH)";
+    }
+
+    $$("[data-i18n]").forEach((el) => {
+      const val = t(el.getAttribute("data-i18n"));
+      if (val) el.textContent = val;
+    });
+    $$("[data-i18n-html]").forEach((el) => {
+      const val = t(el.getAttribute("data-i18n-html"));
+      if (val) el.innerHTML = val;
+    });
+    $$("[data-i18n-placeholder]").forEach((el) => {
+      const val = t(el.getAttribute("data-i18n-placeholder"));
+      if (val) el.setAttribute("placeholder", val);
+    });
+    $$("[data-i18n-copy]").forEach((btn) => {
+      const lbl = t("ui.copy");
+      btn.setAttribute("data-default-label", lbl);
+      btn.textContent = lbl;
+    });
+
+    const curTheme = document.documentElement.getAttribute("data-theme");
+    if (themeLabel) themeLabel.textContent = curTheme === "dark" ? t("ui.toLight") : t("ui.toDark");
+    if (mobileThemeBtn) mobileThemeBtn.textContent = curTheme === "dark" ? t("ui.lightMode") : t("ui.darkMode");
+
+    const activeQsTab = $("[data-qs-tab].active");
+    const qsBtn = $("#qsCopyBtn");
+    if (qsBtn) {
+      const isPrompt = activeQsTab && activeQsTab.getAttribute("data-qs-tab") === "prompt";
+      const lbl = isPrompt ? t("ui.copyPrompt") : t("ui.copySetup");
+      qsBtn.setAttribute("data-default-label", lbl);
+      qsBtn.textContent = lbl;
+    }
+
+    langListeners.forEach((fn) => {
+      try { fn(currentLang); } catch {}
+    });
+  }
+
+  $$("[data-set-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => applyLanguage(btn.getAttribute("data-set-lang")));
+  });
+  if (mobileLangBtn) {
+    mobileLangBtn.addEventListener("click", () => applyLanguage(currentLang === "zh" ? "en" : "zh"));
+  }
 
   // Mobile Drawer
   const mobileMenuBtn = $("#mobileMenuBtn");
@@ -164,7 +654,7 @@
             ok = true;
           }
         } catch { ok = false; }
-        btn.textContent = ok ? "✓ Copied" : "Copy failed";
+        btn.textContent = ok ? t("ui.copied") : t("ui.copyFailed");
         const tid = setTimeout(() => {
           btn.textContent = btn.getAttribute("data-default-label") || def;
           copyTimers.delete(btn);
@@ -183,12 +673,16 @@
       label: "nanolize",
       coord: "optimize::nvlabs::nanolize",
       podBadge: "51 MCP · private .venv",
+      podBadgeZh: "51 个 MCP · 私有 .venv",
       roles: ["@discover", "@run (4-role)", "@verify [RO]"],
       hostPeak: "14.7k",
       ringPct: 16,
       meta: "optimize::nvlabs::nanolize · 51 MCP tools strictly scoped to worktree pod",
-      result: "14.7k host peak · −52.0% median shrink · 0 host edits",
+      metaZh: "optimize::nvlabs::nanolize · 51 个 MCP 工具严格限定在 worktree 容器内",
+      result: "14.7k selected peak · −52.0% median shrink · 0 host edits",
+      resultZh: "当前选中峰值 14.7k · 中位精简 52.0% · 宿主机 0 改动",
       diffLines: ["−412 redundant tokens", "+5,495 pytest PASS", "SHA-256 tests/ intact"],
+      diffLinesZh: ["−412 冗余代码 token", "+5,495 pytest 全部通过", "SHA-256 tests/ 完整无篡改"],
       accent: "#10B981",
       podAccent: "#6366F1",
     },
@@ -196,12 +690,16 @@
       label: "agentless",
       coord: "build::openautocoder::agentless",
       podBadge: "3-stage RO/RW split",
+      podBadgeZh: "三阶段只读/读写隔离",
       roles: ["@localizer [RO]", "@repairer [RW]", "@validator [RO]"],
       hostPeak: "16.7k",
       ringPct: 19,
       meta: "build::openautocoder::agentless · tests/** frozen with O_NOFOLLOW SHA-256",
-      result: "16.7k host peak · 6/6 @300s · 0 pre-verify host edits",
+      metaZh: "build::openautocoder::agentless · tests/** 由宿主机 O_NOFOLLOW SHA-256 冻结",
+      result: "16.7k selected peak · 6/6 @300s · 0 pre-verify host edits",
+      resultZh: "当前选中峰值 16.7k · 300 秒 6/6 通过 · 校验前 0 宿主机改动",
       diffLines: ["−3 faulty parser branch", "+4 minimal fix span", "tests/ SHA-256 verified"],
+      diffLinesZh: ["−3 缺陷解析分支", "+4 最小精确修复", "tests/ SHA-256 校验通过"],
       accent: "#6366F1",
       podAccent: "#4F46E5",
     },
@@ -209,12 +707,16 @@
       label: "serena",
       coord: "code-nav::oraios::serena",
       podBadge: "21 Pyright LSP MCP",
+      podBadgeZh: "21 个 Pyright LSP 工具",
       roles: ["@navigator [RO]", "@editor [RW]", "0600 restore"],
       hostPeak: "20.4k",
       ringPct: 23,
       meta: "code-nav::oraios::serena · isolated SERENA_HOME · 0 .serena/ host debris",
-      result: "20.4k host peak · 123 LSP calls (4/4 @300s) · 0 debris",
+      metaZh: "code-nav::oraios::serena · 独立 SERENA_HOME · 宿主机 0 个 .serena/ 残留",
+      result: "20.4k selected peak · 123 LSP calls (4/4 @300s) · 0 debris",
+      resultZh: "当前选中峰值 20.4k · 123 次 LSP 调用（4/4 通过）· 0 残留",
       diffLines: ["~AST symbol rename", "+16 cross-file refs", "0600 MCP restored"],
+      diffLinesZh: ["~AST 符号安全重命名", "+16 处跨文件引用同步", "0600 MCP 配置自动恢复"],
       accent: "#0284C7",
       podAccent: "#38BDF8",
     },
@@ -222,12 +724,16 @@
       label: "researchboost",
       coord: "optimize::dagroup-pku::researchboost",
       podBadge: "6 skill cards · 4-Gate",
+      podBadgeZh: "6 张技能卡 · 四重闸门",
       roles: ["@formulator", "freeze judge", "@optimizer"],
       hostPeak: "13.5k",
       ringPct: 14,
       meta: "optimize::dagroup-pku::researchboost · formulation/ stripped & git sealed",
-      result: "13.5k host peak · 473.4× median speedup · 0 host edits",
+      metaZh: "optimize::dagroup-pku::researchboost · 剥离 formulation/ 并密封 git 历史",
+      result: "13.5k selected peak · 473.4× median speedup · 0 host edits",
+      resultZh: "当前选中峰值 13.5k · 中位加速 473.4× · 宿主机 0 改动",
       diffLines: ["+NumPy vectorized kernel", "+473.4× A-B-A timing", "3σ numerics PASS"],
+      diffLinesZh: ["+NumPy 向量化内核", "+473.4× A-B-A 实测加速", "3σ 数值精度校验通过"],
       accent: "#D97706",
       podAccent: "#F59E0B",
     },
@@ -241,10 +747,63 @@
     const host = $("#heroIsolationStage");
     if (!host) return;
     const s = HERO_SPECS[specKey] || HERO_SPECS.nanolize;
+    const zh = currentLang === "zh";
     const noAnim = reducedMotion();
     const ringCirc = 2 * Math.PI * 30;
     const ringOffset = (ringCirc * (1 - s.ringPct / 100)).toFixed(1);
     const uid = `h${heroPulseEpoch}`;
+
+    const L = zh
+      ? {
+          hostTitle: "主会话",
+          hostTag: "当前选中",
+          peakSub: "峰值",
+          zeroMcp: "0 个 MCP 工具",
+          zeroEdits: "0 次宿主机改动",
+          membrane: "物理隔离边界",
+          podTitle: "临时隔离 Worktree 容器",
+          podBadge: s.podBadgeZh || s.podBadge,
+          privVenv: "私有 .VENV",
+          frozenTests: "冻结 tests/",
+          shaLock: "SHA-256 锁定",
+          gateTop: "宿主机闸门（容器外）",
+          gateSub: "0 API 密钥 · SHA-256",
+          gatePass: "通过 · 0 篡改",
+          patchTitle: "已校验补丁",
+          diffLines: s.diffLinesZh || s.diffLines,
+          meta: s.metaZh || s.meta,
+          result: s.resultZh || s.result,
+          mobMembrane: "物理隔离边界 · prepare --freeze ↓",
+          mobPodSuffix: "· 临时容器",
+          mobGateTitle: "宿主机闸门 · agpkg verify",
+          mobPeakTag: `${s.hostPeak} 选中峰值 · 稳定上下文`,
+          mobFrozenChip: "冻结 tests/ · SHA-256",
+        }
+      : {
+          hostTitle: "Host Session",
+          hostTag: "SELECTED RUN",
+          peakSub: "PEAK",
+          zeroMcp: "0 MCP tools",
+          zeroEdits: "0 host edits",
+          membrane: "ISOLATION MEMBRANE",
+          podTitle: "Ephemeral Worktree Pod",
+          podBadge: s.podBadge,
+          privVenv: "PRIVATE .VENV",
+          frozenTests: "FROZEN tests/",
+          shaLock: "SHA-256 LOCK",
+          gateTop: "HOST GATE (OUTSIDE)",
+          gateSub: "0 API keys · SHA-256",
+          gatePass: "PASS · 0 TAMPER",
+          patchTitle: "VERIFIED PATCH",
+          diffLines: s.diffLines,
+          meta: s.meta,
+          result: s.result,
+          mobMembrane: "ISOLATION MEMBRANE · prepare --freeze ↓",
+          mobPodSuffix: "· Ephemeral Pod",
+          mobGateTitle: "Host Gate · agpkg verify",
+          mobPeakTag: `${s.hostPeak} SELECTED PEAK · FLAT CTX`,
+          mobFrozenChip: "FROZEN tests/ · SHA-256",
+        };
 
     const motionOut1 = noAnim ? "" : `<animateMotion dur="2.6s" repeatCount="indefinite" begin="0s"><mpath href="#${uid}-outbound"/></animateMotion>`;
     const motionOut2 = noAnim ? "" : `<animateMotion dur="2.6s" repeatCount="indefinite" begin="-1.3s"><mpath href="#${uid}-outbound"/></animateMotion>`;
@@ -253,7 +812,7 @@
     const motionPatch = noAnim ? "" : `<animateMotion dur="1.8s" repeatCount="indefinite" begin="-0.6s"><mpath href="#${uid}-toPatch"/></animateMotion>`;
 
     host.innerHTML = `
-      <svg viewBox="0 0 760 510" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive illustration: Host Session isolated across a luminous mint membrane from the ${esc(s.label)} ephemeral worktree pod and verified by the Host SHA-256 Gate">
+      <svg viewBox="0 0 760 510" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(L.hostTitle)} — ${esc(s.label)} — ${esc(L.podTitle)}">
         <defs>
           <linearGradient id="${uid}-outGrad" x1="150" y1="185" x2="540" y2="185" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stop-color="#6366F1"/>
@@ -266,9 +825,9 @@
           </linearGradient>
           <linearGradient id="${uid}-memGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#26D9A3" stop-opacity="0.04"/>
-            <stop offset="22%" stop-color="#26D9A3" stop-opacity="0.28"/>
-            <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.20"/>
-            <stop offset="78%" stop-color="#26D9A3" stop-opacity="0.30"/>
+            <stop offset="22%" stop-color="#26D9A3" stop-opacity="0.24"/>
+            <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.16"/>
+            <stop offset="78%" stop-color="#26D9A3" stop-opacity="0.26"/>
             <stop offset="100%" stop-color="#26D9A3" stop-opacity="0.04"/>
           </linearGradient>
           <linearGradient id="${uid}-podTop" x1="450" y1="70" x2="710" y2="290" gradientUnits="userSpaceOnUse">
@@ -276,7 +835,7 @@
             <stop offset="100%" stop-color="#10B981" stop-opacity="0.14"/>
           </linearGradient>
           <filter id="${uid}-glow" x="-60%" y="-60%" width="220%" height="220%">
-            <feGaussianBlur stdDeviation="3.5" result="blur"/>
+            <feGaussianBlur stdDeviation="2.8" result="blur"/>
             <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
           </filter>
           <filter id="${uid}-cardShadow" x="-15%" y="-15%" width="130%" height="145%">
@@ -284,160 +843,139 @@
           </filter>
         </defs>
 
-        <!-- =======================================================
-             SIGNAL PATHS (Outbound Dispatch + Verified Return Arc)
-             ======================================================= -->
-        <path id="${uid}-outbound" d="M 218 168 C 308 118, 374 118, 444 166" stroke="url(#${uid}-outGrad)" stroke-width="2.6" stroke-linecap="round" opacity="0.88"/>
-        <path d="M 218 168 C 308 118, 374 118, 444 166" stroke="url(#${uid}-outGrad)" stroke-width="8" stroke-linecap="round" opacity="0.14"/>
+        <!-- SIGNAL PATHS -->
+        <path id="${uid}-outbound" d="M 218 168 C 308 118, 374 118, 434 166" stroke="url(#${uid}-outGrad)" stroke-width="2.6" stroke-linecap="round" opacity="0.92"/>
+        <path d="M 218 168 C 308 118, 374 118, 434 166" stroke="url(#${uid}-outGrad)" stroke-width="7" stroke-linecap="round" opacity="0.12"/>
 
-        <path id="${uid}-return" d="M 434 314 C 384 326, 344 358, 288 386" stroke="url(#${uid}-retGrad)" stroke-width="2.5" stroke-dasharray="6 5" class="${noAnim ? "" : "anim-dash"}" opacity="0.90"/>
-        <path id="${uid}-toPatch" d="M 288 408 H 384" stroke="#10B981" stroke-width="2.4" opacity="0.82"/>
+        <path id="${uid}-return" d="M 434 314 C 384 326, 344 358, 294 386" stroke="url(#${uid}-retGrad)" stroke-width="2.5" stroke-dasharray="6 5" class="${noAnim ? "" : "anim-dash"}" opacity="0.92"/>
+        <path id="${uid}-toPatch" d="M 294 408 H 378" stroke="#10B981" stroke-width="2.5" opacity="0.88"/>
 
-        <!-- =======================================================
-             OBJECT 1: HOST SESSION PLATFORM (LEFT · UNCHANGED)
-             ======================================================= -->
+        <!-- OBJECT 1: HOST SESSION PLATFORM -->
         <g filter="url(#${uid}-cardShadow)">
-          <!-- Isometric Base Stack -->
-          <path d="M40 236 L142 194 L244 236 L142 278 Z" fill="var(--svg-platform-side)" stroke="var(--svg-platform-edge)" stroke-width="1.4"/>
-          <path d="M40 218 L142 176 L244 218 L142 260 Z" fill="var(--svg-platform-top)" stroke="var(--svg-platform-edge)" stroke-width="1.5"/>
-          <path d="M84 218 L118 204 L146 215" stroke="var(--accent-verify)" stroke-width="1.4" opacity="0.58"/>
-          <path d="M168 206 L202 220" stroke="var(--accent-indigo)" stroke-width="1.4" opacity="0.48"/>
+          <path d="M36 238 L142 196 L248 238 L142 280 Z" fill="var(--svg-platform-side)" stroke="var(--svg-platform-edge)" stroke-width="1.5"/>
+          <path d="M36 220 L142 178 L248 220 L142 262 Z" fill="var(--svg-platform-top)" stroke="var(--svg-platform-edge)" stroke-width="1.6"/>
+          <path d="M84 220 L118 206 L146 217" stroke="var(--accent-verify)" stroke-width="1.5" opacity="0.62"/>
+          <path d="M168 208 L202 222" stroke="var(--accent-indigo)" stroke-width="1.5" opacity="0.52"/>
 
-          <!-- Floating Host Telemetry Glass Card -->
-          <rect x="30" y="64" width="214" height="130" rx="18" fill="var(--svg-card-fill)" stroke="var(--svg-card-stroke)" stroke-width="1.5"/>
-          <rect x="31" y="65" width="212" height="32" rx="17" fill="var(--tint-verify)" opacity="0.72"/>
-          <circle cx="48" cy="81" r="4.5" fill="#10B981"/>
-          <text x="60" y="85" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800" fill="var(--ink)">Host Session</text>
-          <text x="230" y="85" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--accent-verify)">FLAT CTX</text>
+          <rect x="20" y="60" width="234" height="136" rx="18" fill="var(--svg-card-fill)" stroke="var(--svg-card-stroke)" stroke-width="1.6"/>
+          <rect x="21" y="61" width="232" height="34" rx="17" fill="var(--tint-verify)" opacity="0.78"/>
+          <circle cx="38" cy="78" r="4.5" fill="#10B981"/>
+          <text x="50" y="83" font-family="Plus Jakarta Sans, sans-serif" font-size="13.8" font-weight="800" fill="var(--ink)">${esc(L.hostTitle)}</text>
+          <text x="242" y="82.5" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--accent-verify)">${esc(L.hostTag)}</text>
 
-          <!-- Emerald Flat Context Ring -->
-          <g transform="translate(80, 142)">
+          <g transform="translate(72, 144)">
             <circle cx="0" cy="0" r="30" stroke="var(--surface-inset)" stroke-width="6.5"/>
             <circle cx="0" cy="0" r="30" stroke="#10B981" stroke-width="6.5" stroke-linecap="round"
                     stroke-dasharray="${ringCirc.toFixed(1)}" stroke-dashoffset="${ringOffset}"
                     transform="rotate(-90)"/>
-            <text x="0" y="2" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" fill="var(--ink)">${esc(s.hostPeak)}</text>
-            <text x="0" y="15" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="600" fill="var(--ink-secondary)">PEAK</text>
+            <text x="0" y="2" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="800" fill="var(--ink)">${esc(s.hostPeak)}</text>
+            <text x="0" y="16" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="var(--ink-secondary)">${esc(L.peakSub)}</text>
           </g>
 
-          <!-- Host Status Micro Badges -->
-          <g transform="translate(122, 114)">
-            <rect x="0" y="0" width="110" height="24" rx="7" fill="var(--canvas)" stroke="var(--svg-card-stroke)"/>
-            <text x="10" y="15.5" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--accent-verify)">0 MCP tools</text>
-            <rect x="0" y="30" width="110" height="24" rx="7" fill="var(--canvas)" stroke="var(--svg-card-stroke)"/>
-            <text x="10" y="45.5" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--ink)">0 host edits</text>
+          <g transform="translate(116, 113)">
+            <rect x="0" y="0" width="126" height="27" rx="8" fill="var(--canvas)" stroke="var(--svg-card-stroke)" stroke-width="1.2"/>
+            <text x="10" y="17.5" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700" fill="var(--accent-verify)">${esc(L.zeroMcp)}</text>
+            <rect x="0" y="34" width="126" height="27" rx="8" fill="var(--canvas)" stroke="var(--svg-card-stroke)" stroke-width="1.2"/>
+            <text x="10" y="51.5" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700" fill="var(--ink)">${esc(L.zeroEdits)}</text>
           </g>
         </g>
 
-        <!-- =======================================================
-             OBJECT 2: LUMINOUS OPTICAL ISOLATION MEMBRANE (CENTER)
-             ======================================================= -->
+        <!-- OBJECT 2: LUMINOUS OPTICAL ISOLATION MEMBRANE -->
         <g>
-          <rect x="322" y="32" width="40" height="404" rx="20" fill="url(#${uid}-memGrad)"/>
-          <path d="M342 30 L342 436" stroke="var(--svg-membrane-stroke)" stroke-width="2.6" stroke-dasharray="5 4" class="${noAnim ? "" : "anim-dash"}"/>
-          <path d="M333 52 L333 416" stroke="#26D9A3" stroke-width="1.1" opacity="0.45"/>
-          <path d="M351 52 L351 416" stroke="#38BDF8" stroke-width="1.1" opacity="0.45"/>
+          <rect x="316" y="30" width="38" height="408" rx="19" fill="url(#${uid}-memGrad)"/>
+          <path d="M335 28 L335 438" stroke="var(--svg-membrane-stroke)" stroke-width="2.6" stroke-dasharray="5 4" class="${noAnim ? "" : "anim-dash"}"/>
+          <path d="M326 52 L326 416" stroke="#26D9A3" stroke-width="1.1" opacity="0.45"/>
+          <path d="M344 52 L344 416" stroke="#38BDF8" stroke-width="1.1" opacity="0.45"/>
 
-          <!-- Crossing Ripple Ring (Outbound) -->
-          <circle cx="342" cy="130" r="10" stroke="#26D9A3" stroke-width="1.8" fill="var(--tint-verify)"/>
-          <circle cx="342" cy="130" r="18" stroke="#26D9A3" stroke-width="1.1" opacity="0.40"/>
+          <circle cx="335" cy="130" r="10" stroke="#26D9A3" stroke-width="1.8" fill="var(--tint-verify)"/>
+          <circle cx="335" cy="130" r="18" stroke="#26D9A3" stroke-width="1.1" opacity="0.40"/>
 
-          <!-- Opaque Floating Outbound Pill (Routed cleanly ABOVE curve, zero intersection!) -->
-          <g transform="translate(274, 72)">
-            <rect x="0" y="0" width="136" height="26" rx="13" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.3"/>
-            <text x="68" y="16.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--accent-indigo)">prepare --freeze →</text>
+          <g transform="translate(263, 70)">
+            <rect x="0" y="0" width="144" height="28" rx="14" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.4"/>
+            <text x="72" y="18" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="700" fill="var(--accent-indigo)">prepare --freeze →</text>
           </g>
 
-          <!-- Membrane Vertical Pill Label -->
-          <g transform="translate(342, 256) rotate(-90)">
-            <rect x="-78" y="-13" width="156" height="26" rx="13" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.4"/>
-            <text x="0" y="4" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" letter-spacing="0.06em" fill="var(--accent-verify)">ISOLATION MEMBRANE</text>
+          <g transform="translate(335, 256) rotate(-90)">
+            <rect x="-82" y="-14" width="164" height="28" rx="14" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.5"/>
+            <text x="0" y="4.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.2" font-weight="800" letter-spacing="0.05em" fill="var(--accent-verify)">${esc(L.membrane)}</text>
           </g>
         </g>
 
-        <!-- =======================================================
-             OBJECT 3: SUSPENDED EPHEMERAL WORKTREE POD (RIGHT · ENLARGED FOCAL POINT)
-             ======================================================= -->
+        <!-- OBJECT 3: SUSPENDED EPHEMERAL WORKTREE POD -->
         <g class="${noAnim ? "" : "anim-float"}" filter="url(#${uid}-cardShadow)">
-          <rect x="420" y="40" width="314" height="274" rx="24" fill="var(--svg-card-fill)" stroke="var(--svg-pod-stroke)" stroke-width="2"/>
-          <path d="M421 64 C421 50.7 431.7 40 445 40 H709 C722.3 40 733 50.7 733 64 V86 H421 V64 Z" fill="url(#${uid}-podTop)"/>
-          <path d="M432 58 V50 H440 M722 58 V50 H714 M432 296 V304 H440 M722 296 V304 H714" stroke="${s.podAccent}" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
+          <rect x="404" y="34" width="338" height="284" rx="24" fill="var(--svg-card-fill)" stroke="var(--svg-pod-stroke)" stroke-width="2"/>
+          <path d="M405 58 C405 44.7 415.7 34 429 34 H717 C730.3 34 741 44.7 741 58 V82 H405 V58 Z" fill="url(#${uid}-podTop)"/>
+          <path d="M416 52 V44 H424 M730 52 V44 H722 M416 300 V308 H424 M730 300 V308 H722" stroke="${s.podAccent}" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
 
-          <text x="442" y="68" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="800" fill="var(--ink)">Ephemeral Worktree Pod</text>
-          <rect x="624" y="52" width="96" height="24" rx="12" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.2"/>
-          <text x="672" y="67.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--accent-indigo)">git-worktree</text>
+          <text x="424" y="64" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" fill="var(--ink)">${esc(L.podTitle)}</text>
+          <rect x="628" y="46" width="102" height="25" rx="12.5" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.3"/>
+          <text x="679" y="62.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--accent-indigo)">git-worktree</text>
 
-          <!-- Suspended Specialist Core Chip -->
-          <rect x="442" y="102" width="270" height="68" rx="15" fill="var(--canvas)" stroke="${s.podAccent}" stroke-width="1.7"/>
-          <rect x="454" y="115" width="42" height="42" rx="11" fill="${s.podAccent}" opacity="0.18"/>
-          <path d="M475 123 L487 130 V142 L475 149 L463 142 V130 Z" stroke="${s.podAccent}" stroke-width="2.1" fill="var(--svg-card-fill)"/>
-          <circle cx="475" cy="136" r="3.6" fill="${s.podAccent}"/>
-          <text x="508" y="131" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" fill="var(--ink)">${esc(s.label)}</text>
-          <text x="508" y="151" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="var(--ink-secondary)">${esc(s.podBadge)}</text>
+          <!-- Specialist Core Chip -->
+          <rect x="422" y="96" width="302" height="70" rx="15" fill="var(--canvas)" stroke="${s.podAccent}" stroke-width="1.8"/>
+          <rect x="434" y="110" width="42" height="42" rx="11" fill="${s.podAccent}" opacity="0.18"/>
+          <path d="M455 118 L467 125 V137 L455 144 L443 137 V125 Z" stroke="${s.podAccent}" stroke-width="2.1" fill="var(--svg-card-fill)"/>
+          <circle cx="455" cy="131" r="3.6" fill="${s.podAccent}"/>
+          <text x="488" y="126" font-family="Plus Jakarta Sans, sans-serif" font-size="16.5" font-weight="800" fill="var(--ink)">${esc(s.label)}</text>
+          <text x="488" y="148" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="var(--ink-secondary)">${esc(L.podBadge)}</text>
 
-          <!-- Active Subagent Role Pills inside Pod -->
-          <g transform="translate(442, 184)">
+          <!-- Active Subagent Role Pills (Widened to 98px each for generous breathing room) -->
+          <g transform="translate(422, 180)">
             ${s.roles.map((r, i) => `
-              <rect x="${i * 92}" y="0" width="86" height="28" rx="8" fill="${i === 1 ? "var(--tint-indigo)" : "var(--canvas)"}" stroke="${i === 1 ? "var(--border-indigo)" : "var(--svg-card-stroke)"}"/>
-              <text x="${i * 92 + 43}" y="17.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="${i === 1 ? "var(--accent-indigo)" : "var(--ink)"}">${esc(r)}</text>
+              <rect x="${i * 102}" y="0" width="98" height="30" rx="9" fill="${i === 1 ? "var(--tint-indigo)" : "var(--canvas)"}" stroke="${i === 1 ? "var(--border-indigo)" : "var(--svg-card-stroke)"}" stroke-width="1.2"/>
+              <text x="${i * 102 + 49}" y="19" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.4" font-weight="700" fill="${i === 1 ? "var(--accent-indigo)" : "var(--ink)"}">${esc(r)}</text>
             `).join("")}
           </g>
 
-          <!-- Miniature Code Wafers + Frozen Amber Test Wafer -->
-          <g transform="translate(442, 226)">
-            <rect x="0" y="0" width="132" height="68" rx="12" fill="var(--canvas)" stroke="var(--svg-card-stroke)"/>
-            <text x="12" y="19" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--ink-secondary)">PRIVATE .VENV</text>
-            <rect x="12" y="29" width="82" height="5.5" rx="2.8" fill="${s.podAccent}" opacity="0.65"/>
-            <rect x="12" y="40" width="104" height="5.5" rx="2.8" fill="var(--border)"/>
-            <rect x="12" y="51" width="64" height="5.5" rx="2.8" fill="#10B981" opacity="0.8"/>
+          <!-- Private Venv + Frozen Amber Test Wafer -->
+          <g transform="translate(422, 224)">
+            <rect x="0" y="0" width="144" height="76" rx="12" fill="var(--canvas)" stroke="var(--svg-card-stroke)" stroke-width="1.2"/>
+            <text x="12" y="21" font-family="JetBrains Mono, monospace" font-size="11.2" font-weight="700" fill="var(--ink-secondary)">${esc(L.privVenv)}</text>
+            <rect x="12" y="33" width="92" height="6" rx="3" fill="${s.podAccent}" opacity="0.72"/>
+            <rect x="12" y="45" width="116" height="6" rx="3" fill="var(--border-interactive)"/>
+            <rect x="12" y="57" width="76" height="6" rx="3" fill="#10B981" opacity="0.85"/>
 
-            <rect x="142" y="0" width="128" height="68" rx="12" fill="var(--tint-amber)" stroke="var(--border-amber)" stroke-width="1.4"/>
-            <text x="154" y="19" font-family="JetBrains Mono, monospace" font-size="10" font-weight="800" fill="var(--accent-amber)">FROZEN tests/</text>
-            <text x="154" y="36" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600" fill="var(--ink)">O_NOFOLLOW</text>
-            <rect x="154" y="44" width="102" height="16" rx="6" fill="var(--svg-card-fill)"/>
-            <text x="205" y="55" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" font-weight="800" fill="var(--accent-amber)">SHA-256 LOCK</text>
+            <rect x="154" y="0" width="148" height="76" rx="12" fill="var(--tint-amber)" stroke="var(--border-amber)" stroke-width="1.5"/>
+            <text x="166" y="21" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="800" fill="var(--accent-amber)">${esc(L.frozenTests)}</text>
+            <text x="166" y="39" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--ink)">O_NOFOLLOW</text>
+            <rect x="166" y="48" width="124" height="20" rx="6" fill="var(--svg-card-fill)"/>
+            <text x="228" y="61.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="800" fill="var(--accent-amber)">${esc(L.shaLock)}</text>
           </g>
         </g>
 
-        <!-- =======================================================
-             OBJECT 4: HOST SHA-256 SCANNING GATE (LOWER LEFT · OUTSIDE POD)
-             ======================================================= -->
+        <!-- OBJECT 4: HOST SHA-256 SCANNING GATE -->
         <g filter="url(#${uid}-cardShadow)">
-          <rect x="36" y="346" width="252" height="122" rx="20" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.8"/>
-          <g transform="translate(88, 407)">
+          <rect x="24" y="344" width="270" height="128" rx="20" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.9"/>
+          <g transform="translate(76, 408)">
             <circle cx="0" cy="0" r="32" fill="var(--tint-verify)" opacity="0.82"/>
             <circle cx="0" cy="0" r="26" stroke="#10B981" stroke-width="1.8" stroke-dasharray="5 4" class="${noAnim ? "" : "anim-spin"}"/>
             <circle cx="0" cy="0" r="16" fill="var(--svg-card-fill)" stroke="#10B981" stroke-width="2"/>
             <path d="M-6 0.5 L-1.5 5 L7 -5" stroke="var(--accent-verify)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
             <line x1="-22" y1="0" x2="22" y2="0" stroke="#10B981" stroke-width="1.8" opacity="0.75" class="${noAnim ? "" : "anim-scan"}"/>
           </g>
-          <text x="134" y="378" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="800" fill="var(--accent-verify)">HOST GATE (OUTSIDE)</text>
-          <text x="134" y="400" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800" fill="var(--ink)">agpkg verify</text>
-          <text x="134" y="420" font-family="JetBrains Mono, monospace" font-size="10.4" font-weight="600" fill="var(--ink-secondary)">0 API keys · SHA-256</text>
-          <rect x="134" y="432" width="136" height="24" rx="8" fill="var(--tint-verify)"/>
-          <text x="202" y="447.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.4" font-weight="800" fill="var(--accent-verify)">PASS · 0 TAMPER</text>
+          <text x="122" y="376" font-family="JetBrains Mono, monospace" font-size="11.2" font-weight="800" fill="var(--accent-verify)">${esc(L.gateTop)}</text>
+          <text x="122" y="399" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="800" fill="var(--ink)">agpkg verify</text>
+          <text x="122" y="420" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="600" fill="var(--ink-secondary)">${esc(L.gateSub)}</text>
+          <rect x="122" y="432" width="154" height="26" rx="8" fill="var(--tint-verify)"/>
+          <text x="199" y="449" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="800" fill="var(--accent-verify)">${esc(L.gatePass)}</text>
         </g>
 
-        <!-- =======================================================
-             OBJECT 5: FLOATING VERIFIED CLEAN DIFF CARD (LOWER RIGHT)
-             ======================================================= -->
-        <g transform="translate(384, 342)" filter="url(#${uid}-cardShadow)">
+        <!-- OBJECT 5: FLOATING VERIFIED CLEAN DIFF CARD -->
+        <g transform="translate(378, 340)" filter="url(#${uid}-cardShadow)">
           <g class="${noAnim ? "" : "anim-float-alt"}">
-            <rect x="0" y="0" width="248" height="128" rx="18" fill="var(--svg-card-fill)" stroke="var(--svg-card-stroke)" stroke-width="1.5"/>
-            <rect x="14" y="14" width="132" height="20" rx="6" fill="var(--tint-verify)"/>
-            <text x="22" y="27.5" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="800" fill="var(--accent-verify)">VERIFIED PATCH</text>
-            <circle cx="222" cy="24" r="11" fill="#10B981"/>
-            <path d="M217 24.2 L220.5 27.6 L227.5 20.6" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-            ${s.diffLines.map((line, i) => `
-              <rect x="14" y="${44 + i * 25}" width="220" height="20" rx="6" fill="${line.startsWith("−") ? "var(--tint-danger)" : line.startsWith("+") ? "var(--tint-verify)" : "var(--canvas)"}"/>
-              <text x="22" y="${57.5 + i * 25}" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="${line.startsWith("−") ? "var(--accent-danger)" : line.startsWith("+") ? "var(--accent-verify)" : "var(--ink)"}">${esc(line)}</text>
+            <rect x="0" y="0" width="276" height="134" rx="18" fill="var(--svg-card-fill)" stroke="var(--svg-card-stroke)" stroke-width="1.6"/>
+            <rect x="14" y="13" width="144" height="22" rx="7" fill="var(--tint-verify)"/>
+            <text x="23" y="28" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="800" fill="var(--accent-verify)">${esc(L.patchTitle)}</text>
+            <circle cx="248" cy="24" r="11.5" fill="#10B981"/>
+            <path d="M243 24.2 L246.5 27.6 L253.5 20.6" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+            ${L.diffLines.map((line, i) => `
+              <rect x="14" y="${45 + i * 26}" width="248" height="22" rx="6" fill="${line.startsWith("−") ? "var(--tint-danger)" : line.startsWith("+") ? "var(--tint-verify)" : "var(--canvas)"}"/>
+              <text x="22" y="${60 + i * 26}" font-family="JetBrains Mono, monospace" font-size="11.4" font-weight="700" fill="${line.startsWith("−") ? "var(--accent-danger)" : line.startsWith("+") ? "var(--accent-verify)" : "var(--ink)"}">${esc(line)}</text>
             `).join("")}
           </g>
         </g>
 
-        <!-- =======================================================
-             ANIMATED TRAVELING PHOTON PACKETS (NEGATIVE BEGIN = ZERO (0,0) ARTIFACTS)
-             ======================================================= -->
+        <!-- ANIMATED TRAVELING PHOTON PACKETS -->
         <circle r="5.5" fill="#6366F1" filter="url(#${uid}-glow)" ${noAnim ? 'cx="349" cy="122"' : ""}>${motionOut1}</circle>
         <circle r="4" fill="#38BDF8" filter="url(#${uid}-glow)" ${noAnim ? 'cx="286" cy="134"' : ""}>${motionOut2}</circle>
         <circle r="5.2" fill="#10B981" filter="url(#${uid}-glow)" ${noAnim ? 'cx="362" cy="346"' : ""}>${motionRet1}</circle>
@@ -448,8 +986,8 @@
 
     const metaEl = $("#heroSpecMeta");
     const resEl = $("#heroSpecResult");
-    if (metaEl) metaEl.textContent = s.meta;
-    if (resEl) resEl.textContent = s.result;
+    if (metaEl) metaEl.textContent = L.meta;
+    if (resEl) resEl.textContent = L.result;
 
     // Mobile-native stacked architecture diagram (<=600px, >=13px typography)
     const mobHost = $("#heroMobileStack");
@@ -457,32 +995,32 @@
       mobHost.innerHTML = `
         <div class="hm-card">
           <div class="hm-head">
-            <span class="hm-title"><span class="t-dot is-emerald"></span>Host Session</span>
-            <span class="hm-pill mono">${esc(s.hostPeak)} PEAK · FLAT CTX</span>
+            <span class="hm-title"><span class="t-dot is-emerald"></span>${esc(L.hostTitle)}</span>
+            <span class="hm-pill mono">${esc(L.mobPeakTag)}</span>
           </div>
           <div class="hm-chips mono">
-            <span class="hm-chip is-verify">0 MCP tools</span>
-            <span class="hm-chip">0 host edits</span>
+            <span class="hm-chip is-verify">${esc(L.zeroMcp)}</span>
+            <span class="hm-chip">${esc(L.zeroEdits)}</span>
           </div>
         </div>
-        <div class="hm-membrane mono">ISOLATION MEMBRANE · prepare --freeze ↓</div>
+        <div class="hm-membrane mono">${esc(L.mobMembrane)}</div>
         <div class="hm-card is-pod">
           <div class="hm-head">
-            <span class="hm-title">${esc(s.label)} · Ephemeral Pod</span>
+            <span class="hm-title">${esc(s.label)} ${esc(L.mobPodSuffix)}</span>
             <span class="hm-pill is-indigo mono">git-worktree</span>
           </div>
           <div class="hm-chips mono">
             ${s.roles.map((r) => `<span class="hm-chip">${esc(r)}</span>`).join("")}
-            <span class="hm-chip is-amber">FROZEN tests/ · SHA-256</span>
+            <span class="hm-chip is-amber">${esc(L.mobFrozenChip)}</span>
           </div>
         </div>
         <div class="hm-card is-gate">
           <div class="hm-head">
-            <span class="hm-title">Host Gate · agpkg verify</span>
-            <span class="hm-pill mono">PASS · 0 TAMPER</span>
+            <span class="hm-title">${esc(L.mobGateTitle)}</span>
+            <span class="hm-pill mono">${esc(L.gatePass)}</span>
           </div>
           <div class="hm-diff-list mono">
-            ${s.diffLines.map((line) => `
+            ${L.diffLines.map((line) => `
               <div class="hm-diff-line ${line.startsWith("−") ? "is-del" : line.startsWith("+") ? "is-add" : ""}">${esc(line)}</div>
             `).join("")}
           </div>
@@ -521,6 +1059,7 @@
   });
 
   renderHeroStage(activeHeroSpec);
+  langListeners.push(() => renderHeroStage(activeHeroSpec));
   restartPillProgress($("#heroSpecPills"));
 
   // =========================================================================
@@ -534,12 +1073,28 @@
   const playOverlay = $("#cinemaPlayOverlay");
   const chapterPills = $$(".chapter-pill", $("#cinemaChapters") || document);
 
+  let pendingSeekSeconds = null;
+  let seekingLockUntil = 0;
+
+  function applyPendingSeek() {
+    if (!launchVideo || typeof pendingSeekSeconds !== "number") return;
+    const target = pendingSeekSeconds;
+    pendingSeekSeconds = null;
+    try { launchVideo.currentTime = target; } catch {}
+  }
+
   function startCinemaAt(seconds) {
     if (!launchVideo) return;
     launchVideo.controls = true;
     if (playOverlay) playOverlay.classList.add("is-hidden");
     if (typeof seconds === "number") {
-      try { launchVideo.currentTime = seconds; } catch {}
+      seekingLockUntil = Date.now() + 700;
+      if (launchVideo.readyState >= 1) {
+        try { launchVideo.currentTime = seconds; } catch {}
+      } else {
+        pendingSeekSeconds = seconds;
+        try { launchVideo.load(); } catch {}
+      }
     }
     const p = launchVideo.play();
     if (p && typeof p.catch === "function") p.catch(() => {});
@@ -593,6 +1148,8 @@
 
   if (playOverlay && launchVideo) {
     playOverlay.addEventListener("click", () => startCinemaAt());
+    launchVideo.addEventListener("loadedmetadata", applyPendingSeek);
+    launchVideo.addEventListener("canplay", applyPendingSeek);
     launchVideo.addEventListener("play", () => {
       launchVideo.controls = true;
       playOverlay.classList.add("is-hidden");
@@ -601,6 +1158,7 @@
       playOverlay.classList.remove("is-hidden");
     });
     launchVideo.addEventListener("timeupdate", () => {
+      if (Date.now() < seekingLockUntil) return;
       const t = launchVideo.currentTime || 0;
       let activeIdx = 0;
       chapterPills.forEach((pill, i) => {
@@ -626,6 +1184,7 @@
   const CAPSULE_PHASES = [
     {
       label: "Provision worktree",
+      zhLabel: "分配隔离 worktree",
       pillClass: "is-indigo",
       op: "0.94",
       lift: "-5",
@@ -637,6 +1196,7 @@
     },
     {
       label: "Isolated execution",
+      zhLabel: "隔离沙箱执行中",
       pillClass: "",
       op: "1",
       lift: "0",
@@ -648,6 +1208,7 @@
     },
     {
       label: "Clean teardown",
+      zhLabel: "干净回收零残留",
       pillClass: "",
       op: "0.18",
       lift: "-18",
@@ -665,10 +1226,11 @@
     const phasePill = $("#bentoCapsulePhase");
     if (!host) return;
     const p = CAPSULE_PHASES[capsulePhaseIdx] || CAPSULE_PHASES[1];
+    const zh = currentLang === "zh";
     const noAnim = reducedMotion();
 
     if (phasePill) {
-      phasePill.textContent = p.label;
+      phasePill.textContent = zh ? p.zhLabel : p.label;
       phasePill.className = `bento-phase-pill mono ${p.pillClass}`;
     }
 
@@ -686,57 +1248,52 @@
         </defs>
 
         <!-- Left Exploded Isometric Capsule Stack -->
-        <g transform="translate(16, 4)">
-          <!-- Ephemeral Upper Layers (Smooth Lifecycle Transition) -->
+        <g transform="translate(10, 4)">
           <g class="${noAnim ? "" : "anim-breathe"}" style="transition: opacity 0.55s ease, transform 0.55s ease; opacity: ${p.op}; transform: translateY(${p.lift}px);">
-            <!-- Layer 1: Ephemeral Worktree -->
-            <path d="M136 126 L248 92 L248 100 L136 134 L24 100 L24 92 Z" fill="url(#capIndigo)"/>
-            <path d="M136 126 L248 92 L136 58 L24 92 Z" fill="var(--tint-indigo)" stroke="${p.running ? "#10B981" : "#6366F1"}" stroke-width="${p.running ? 2 : 1.6}"/>
-            <text x="136" y="96" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="${p.running ? "var(--accent-verify)" : "var(--accent-indigo)"}">${p.running ? "ISOLATED WORKTREE ACTIVE" : "EPHEMERAL GIT WORKTREE"}</text>
+            <path d="M138 126 L252 92 L252 100 L138 134 L24 100 L24 92 Z" fill="url(#capIndigo)"/>
+            <path d="M138 126 L252 92 L138 58 L24 92 Z" fill="var(--tint-indigo)" stroke="${p.running ? "#10B981" : "#6366F1"}" stroke-width="${p.running ? 2 : 1.6}"/>
+            <text x="138" y="96" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="${p.running ? "var(--accent-verify)" : "var(--accent-indigo)"}">${p.running ? (zh ? "隔离 WORKTREE 运行中" : "ISOLATED WORKTREE") : (zh ? "临时 GIT WORKTREE" : "EPHEMERAL WORKTREE")}</text>
 
-            <!-- Layer 2: Private .venv & Scoped Shims -->
-            <path d="M136 76 L248 42 L248 50 L136 84 L24 50 L24 42 Z" fill="url(#capMint)"/>
-            <path d="M136 76 L248 42 L136 8 L24 42 Z" fill="var(--tint-verify)" stroke="#10B981" stroke-width="1.6"/>
-            <text x="136" y="46" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--accent-verify)">PRIVATE .VENV · 40-CHAR SHA</text>
+            <path d="M138 76 L252 42 L252 50 L138 84 L24 50 L24 42 Z" fill="url(#capMint)"/>
+            <path d="M138 76 L252 42 L138 8 L24 42 Z" fill="var(--tint-verify)" stroke="#10B981" stroke-width="1.6"/>
+            <text x="138" y="46" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="var(--accent-verify)">${zh ? "私有 .VENV · 40位 SHA" : "PRIVATE .VENV · SHA"}</text>
 
-            <!-- Registration Pins -->
-            <line x1="136" y1="100" x2="136" y2="152" stroke="#10B981" stroke-width="1.4" stroke-dasharray="3 3" class="${noAnim ? "" : "anim-dash"}"/>
+            <line x1="138" y1="100" x2="138" y2="152" stroke="#10B981" stroke-width="1.4" stroke-dasharray="3 3" class="${noAnim ? "" : "anim-dash"}"/>
           </g>
 
-          <!-- Permanent Zero-Touch Optical Shield Plane -->
-          <path d="M136 184 L254 146 L136 108 L18 146 Z" fill="var(--tint-verify)" stroke="#10B981" stroke-width="1.8" stroke-dasharray="5 3"/>
-          <text x="136" y="150" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="800" fill="var(--accent-verify)">ZERO-TOUCH SHIELD</text>
+          <path d="M138 184 L258 146 L138 108 L18 146 Z" fill="var(--tint-verify)" stroke="#10B981" stroke-width="1.8" stroke-dasharray="5 3"/>
+          <text x="138" y="150" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--accent-verify)">${zh ? "零接触隔离护盾" : "ZERO-TOUCH SHIELD"}</text>
 
-          <!-- Host Global Dotfiles Protected Below -->
-          <g transform="translate(6, 202)">
+          <g transform="translate(2, 200)">
             ${["~/.claude", "~/.codex", "~/.dsh", "~/.gemini"].map((f, i) => `
-              <rect x="${i * 66}" y="0" width="61" height="28" rx="9" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.2"/>
-              <text x="${i * 66 + 30.5}" y="17.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="700" fill="var(--ink-secondary)">${f}</text>
+              <rect x="${i * 69}" y="0" width="65" height="30" rx="9" fill="var(--svg-card-fill)" stroke="var(--border-verify)" stroke-width="1.3"/>
+              <text x="${i * 69 + 32.5}" y="19" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="var(--ink-secondary)">${f}</text>
             `).join("")}
           </g>
         </g>
 
-        <!-- Right Callout Stack (Widened for generous >=14px clearance) -->
-        <g transform="translate(302, 26)">
-          <rect x="0" y="0" width="244" height="54" rx="14" fill="var(--svg-card-fill)" stroke="${capsulePhaseIdx === 0 ? "var(--border-verify)" : "var(--border)"}" stroke-width="${capsulePhaseIdx === 0 ? 1.6 : 1}"/>
-          <circle cx="20" cy="27" r="5" fill="#10B981"/>
-          <text x="34" y="23" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">$AGPKG_HOME/store/</text>
-          <text x="34" y="40" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--ink-muted)">Pinned SHA + private venvs</text>
+        <!-- Right Callout Stack -->
+        <g transform="translate(300, 22)">
+          <rect x="0" y="0" width="250" height="58" rx="14" fill="var(--svg-card-fill)" stroke="${capsulePhaseIdx === 0 ? "var(--border-verify)" : "var(--border)"}" stroke-width="${capsulePhaseIdx === 0 ? 1.6 : 1.1}"/>
+          <circle cx="20" cy="29" r="5" fill="#10B981"/>
+          <text x="34" y="25" font-family="Plus Jakarta Sans, sans-serif" font-size="13.2" font-weight="800" fill="var(--ink)">$AGPKG_HOME/store/</text>
+          <text x="34" y="44" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--ink-muted)">${zh ? "锁定 SHA + 私有虚拟环境" : "Pinned SHA + private venvs"}</text>
 
-          <rect x="0" y="68" width="244" height="54" rx="14" fill="var(--svg-card-fill)" stroke="${p.worktreeBorder}" stroke-width="1.6"/>
-          <circle cx="20" cy="95" r="5" fill="${p.worktreeTone}"/>
-          <text x="34" y="91" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${esc(p.worktreeTitle)}</text>
-          <text x="34" y="108" font-family="JetBrains Mono, monospace" font-size="10" fill="${capsulePhaseIdx === 2 ? "var(--accent-verify)" : "var(--ink-muted)"}">${esc(p.worktreeSub)}</text>
+          <rect x="0" y="72" width="250" height="58" rx="14" fill="var(--svg-card-fill)" stroke="${p.worktreeBorder}" stroke-width="1.6"/>
+          <circle cx="20" cy="101" r="5" fill="${p.worktreeTone}"/>
+          <text x="34" y="97" font-family="Plus Jakarta Sans, sans-serif" font-size="13.2" font-weight="800" fill="var(--ink)">${esc(p.worktreeTitle)}</text>
+          <text x="34" y="116" font-family="JetBrains Mono, monospace" font-size="11" fill="${capsulePhaseIdx === 2 ? "var(--accent-verify)" : "var(--ink-muted)"}">${esc(p.worktreeSub)}</text>
 
-          <rect x="0" y="136" width="244" height="54" rx="14" fill="var(--tint-verify)" stroke="var(--border-verify)"/>
-          <circle cx="20" cy="163" r="5" fill="#00795D"/>
-          <text x="34" y="159" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--accent-verify)">Host Dotfiles Untouched</text>
-          <text x="34" y="176" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--ink-secondary)">0 global config edits verified</text>
+          <rect x="0" y="144" width="250" height="58" rx="14" fill="var(--tint-verify)" stroke="var(--border-verify)"/>
+          <circle cx="20" cy="173" r="5" fill="#00795D"/>
+          <text x="34" y="169" font-family="Plus Jakarta Sans, sans-serif" font-size="13.2" font-weight="800" fill="var(--accent-verify)">${zh ? "宿主机全局配置零改动" : "Host Dotfiles Untouched"}</text>
+          <text x="34" y="188" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--ink-secondary)">${zh ? "已校验 0 次全局配置写入" : "0 global config edits verified"}</text>
         </g>
       </svg>
     `;
   }
   renderBentoCapsule();
+  langListeners.push(() => { renderBentoCapsule(); renderBentoHarness(); renderBentoVault(); });
   createAmbientCycle({
     intervalMs: 3200,
     container: $("#bentoCapsuleCard"),
@@ -746,12 +1303,14 @@
     },
   });
 
-  // --- Bento Tile 2: 4-Harness Native Subagent Fan-Out (Staggered Ambient Pulses) ---
+  // --- Bento Tile 2: 6-Harness Symmetrical Native Subagent Fan-Out (Staggered Ambient Pulses) ---
   const HARNESS_DOCKS = [
-    { id: "claude", name: "Claude Code", sub: ".claude/agents/ · RO/RW", color: "#D97706", y: 26, delay: "0s" },
-    { id: "codex", name: "Codex CLI", sub: "native subagents · sandbox", color: "#10B981", y: 84, delay: "-0.55s" },
-    { id: "dsh", name: "DeepSeek Harness", sub: "runner-ro · 0600 MCP", color: "#4F46E5", y: 142, delay: "-1.1s" },
-    { id: "agy", name: "Antigravity", sub: "native subagent adapter", color: "#0284C7", y: 200, delay: "-1.65s" },
+    { id: "claude", name: "Claude Code", sub: ".claude/agents/ · RO/RW", color: "#D97706", y: 8, delay: "0s" },
+    { id: "codex", name: "Codex CLI", sub: ".codex/agents/ · sandbox", color: "#10B981", y: 50, delay: "-0.38s" },
+    { id: "opencode", name: "OpenCode", sub: ".opencode/agents/ · RO/RW", color: "#0EA5E9", y: 92, delay: "-0.76s" },
+    { id: "cursor", name: "Cursor", sub: ".cursor/agents/ · CLI verified", color: "#8B5CF6", y: 134, delay: "-1.14s" },
+    { id: "dsh", name: "DeepSeek Harness", sub: "runner-ro · 0600 MCP", color: "#4F46E5", y: 176, delay: "-1.52s" },
+    { id: "agy", name: "Antigravity", sub: ".gemini/agents/ · native", color: "#0284C7", y: 218, delay: "-1.90s" },
   ];
   let activeHarness = "claude";
 
@@ -764,41 +1323,42 @@
     if (note) note.textContent = cur.sub;
 
     host.innerHTML = `
-      <svg viewBox="0 0 420 264" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <!-- Curved Fiber-Optic Fan-Out Paths (All 4 Carry Staggered Ambient Light Pulses) -->
+      <svg viewBox="0 0 420 260" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- 6 Symmetrical Curved Fiber-Optic Fan-Out Paths with Staggered Ambient Light Pulses -->
         ${HARNESS_DOCKS.map((h) => {
           const on = h.id === activeHarness;
-          const cy = h.y + 22;
+          const cy = h.y + 17;
           const pathId = `hpath-${h.id}`;
-          const pathD = `M 134 132 C 180 132, 184 ${cy}, 224 ${cy}`;
+          const pathD = `M 124 130 C 166 130, 174 ${cy}, 212 ${cy}`;
           return `
-            <path id="${pathId}" d="${pathD}" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 2.6 : 1.7}" opacity="${on ? 1 : 0.72}"/>
+            <path id="${pathId}" d="${pathD}" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 2.4 : 1.5}" opacity="${on ? 1 : 0.72}"/>
             ${!noAnim ? `
-              <circle r="${on ? 4.4 : 3.2}" fill="${h.color}" opacity="${on ? 1 : 0.78}">
-                <animateMotion dur="2.2s" repeatCount="indefinite" begin="${h.delay}"><mpath href="#${pathId}"/></animateMotion>
+              <circle r="${on ? 4.0 : 2.9}" fill="${h.color}" opacity="${on ? 1 : 0.80}">
+                <animateMotion dur="2.28s" repeatCount="indefinite" begin="${h.delay}"><mpath href="#${pathId}"/></animateMotion>
               </circle>` : ""}
           `;
         }).join("")}
 
         <!-- Central Machined agpkg.toml Optical Chip -->
-        <g transform="translate(10, 76)">
-          <rect x="0" y="0" width="124" height="112" rx="20" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.6"/>
-          <rect x="10" y="12" width="104" height="32" rx="10" fill="var(--tint-indigo)"/>
-          <text x="62" y="32" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="800" fill="var(--accent-indigo)">agpkg.toml</text>
-          <text x="62" y="65" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--ink)">Single</text>
-          <text x="62" y="81" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--ink)">Manifest</text>
-          <text x="62" y="99" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="var(--accent-verify)">RO + RW compiled</text>
+        <g transform="translate(4, 62)">
+          <rect x="0" y="0" width="122" height="136" rx="18" fill="var(--svg-card-fill)" stroke="var(--border-indigo)" stroke-width="1.6"/>
+          <rect x="9" y="12" width="104" height="32" rx="9" fill="var(--tint-indigo)"/>
+          <text x="61" y="32" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="800" fill="var(--accent-indigo)">agpkg.toml</text>
+          <text x="61" y="68" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${currentLang === "zh" ? "单份声明" : "Single"}</text>
+          <text x="61" y="85" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${currentLang === "zh" ? "清单文件" : "Manifest"}</text>
+          <rect x="13" y="99" width="96" height="24" rx="7" fill="var(--tint-verify)"/>
+          <text x="61" y="114.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="var(--accent-verify)">6× RO / RW</text>
         </g>
 
-        <!-- 4 Interactive Harness Docks (Widened to 186px for >=14px right clearance) -->
+        <!-- 6 Interactive Harness Docks -->
         ${HARNESS_DOCKS.map((h) => {
           const on = h.id === activeHarness;
           return `
-            <g class="harness-dock-node" data-harness-id="${h.id}" style="cursor:pointer;" transform="translate(224, ${h.y})">
-              <rect x="0" y="0" width="186" height="44" rx="12" fill="var(--svg-card-fill)" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 2 : 1.2}" opacity="${on ? 1 : 0.85}"/>
-              <circle cx="16" cy="22" r="4.5" fill="${h.color}"/>
-              <text x="29" y="19.5" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${esc(h.name)}</text>
-              <text x="29" y="34" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-muted)">${esc(h.sub)}</text>
+            <g class="harness-dock-node" data-harness-id="${h.id}" style="cursor:pointer;" transform="translate(206, ${h.y})">
+              <rect x="0" y="0" width="208" height="35" rx="10" fill="var(--svg-card-fill)" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 1.55 : 1.15}" opacity="${on ? 1 : 0.90}"/>
+              <circle cx="14" cy="17.5" r="4" fill="${h.color}"/>
+              <text x="25" y="15.5" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--ink)">${esc(h.name)}</text>
+              <text x="25" y="29" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-muted)">${esc(h.sub)}</text>
             </g>
           `;
         }).join("")}
@@ -819,7 +1379,7 @@
   }
   renderBentoHarness();
   createAmbientCycle({
-    intervalMs: 2800,
+    intervalMs: 2400,
     container: $("#bentoHarnessCard"),
     onStep: () => {
       const idx = HARNESS_DOCKS.findIndex((h) => h.id === activeHarness);
@@ -835,7 +1395,9 @@
       state: "calm",
       badge: "HOST GATE · SHA-256 LOCKED",
       hint: "Click card to test tamper",
+      zhHint: "点击卡片模拟篡改",
       title: "Host SHA-256 verification vault",
+      zhTitle: "宿主机 SHA-256 校验保险库",
       ringColor: "#10B981",
       fillTint: "var(--tint-verify)",
       hashText: "e3b0c44298fc · SHA-256 OK",
@@ -846,7 +1408,9 @@
       state: "warning",
       badge: "DETECTING · 1B TAMPER ATTEMPT",
       hint: "O_NOFOLLOW diffing…",
+      zhHint: "O_NOFOLLOW 哈希比对中…",
       title: "1-byte edit detected in worktree",
+      zhTitle: "检测到 worktree 内 1 字节篡改",
       ringColor: "#F59E0B",
       fillTint: "var(--tint-amber)",
       hashText: "checking test_core.py (+1B)…",
@@ -857,7 +1421,9 @@
       state: "tampered",
       badge: "EXIT 5 · BLOCKED",
       hint: "Fail-closed · Host 0B touched",
+      zhHint: "失败关闭 · 宿主机 0B 改动",
       title: "Tamper blocked · Host repo 0B touched",
+      zhTitle: "已拦截篡改 · 宿主机仓库 0B 改动",
       ringColor: "#F43F5E",
       fillTint: "var(--tint-danger)",
       hashText: "e3b0c4 ≠ 9f4a8d  [EXIT 5]",
@@ -868,7 +1434,9 @@
       state: "reset",
       badge: "HOST: 0B TOUCHED · CLEAN RESET",
       hint: "Worktree discarded safely",
+      zhHint: "已安全丢弃 worktree",
       title: "Host SHA-256 verification vault",
+      zhTitle: "宿主机 SHA-256 校验保险库",
       ringColor: "#10B981",
       fillTint: "var(--tint-verify)",
       hashText: "e3b0c44298fc · RESTORED ✓",
@@ -899,10 +1467,10 @@
       badge.style.color = isTampered ? "var(--accent-danger)" : isWarning ? "var(--accent-amber)" : "var(--accent-verify)";
     }
     if (hint) {
-      hint.textContent = b.hint;
+      hint.textContent = currentLang === "zh" ? b.zhHint : b.hint;
       hint.style.color = isTampered ? "var(--accent-danger)" : isWarning ? "var(--accent-amber)" : "";
     }
-    if (title) title.textContent = b.title;
+    if (title) title.textContent = currentLang === "zh" ? b.zhTitle : b.title;
 
     host.innerHTML = `
       <svg viewBox="0 0 420 254" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -1381,6 +1949,28 @@
     });
   }
 
+  const OC_METRIC_ZH = {
+    "Code Reduction": "代码精简率",
+    "Main Peak Context": "主会话上下文峰值",
+    "Pre-Verify Host Edits": "校验前宿主机改动",
+    "Median Speedup": "中位加速比",
+    "Debris & Host Edits": "残留与宿主机改动",
+    "Median Score (Speedup)": "中位得分（加速比）",
+    "Main Session Context": "主会话上下文",
+    "Resolved OSS Bugs": "解决的开源缺陷",
+    "Audit Micro-F1": "审计 Micro-F1",
+    "Main Skill Bloat": "主会话 Skill 膨胀",
+    "Refactors & Real LSP": "重构与真实 LSP 调用",
+    ".serena/ Debris": ".serena/ 残留",
+  };
+  const OC_CUE_ZH = {
+    "higher is better": "越高越好",
+    "lower is better": "越低越好",
+    "0 = isolated": "0 = 完全隔离",
+    "out of 6": "共 6 题",
+    "LSP calls · 4/4": "LSP 调用 · 4/4",
+  };
+
   function renderOfficialComparison() {
     const item = OC_LIST.find((x) => x.id === activeOcId) || OC_LIST[0];
     const grid = $("#ocMetricsGrid");
@@ -1388,16 +1978,17 @@
     const scopeEl = $("#ocScopePill");
     const takeawayEl = $("#ocTakeawayText");
     if (!item || !grid) return;
+    const zh = currentLang === "zh";
 
     if (titleEl) titleEl.textContent = item.repo;
-    if (scopeEl) scopeEl.textContent = item.scope;
-    if (takeawayEl) takeawayEl.textContent = item.takeaway;
+    if (scopeEl) scopeEl.textContent = zh ? (item.scopeZh || item.scope) : item.scope;
+    if (takeawayEl) takeawayEl.textContent = zh ? (item.takeawayZh || item.takeaway) : item.takeaway;
 
     grid.innerHTML = item.metrics.map((m) => `
       <div class="oc-metric-panel">
         <div class="oc-metric-head">
-          <span class="oc-metric-title">${esc(m.title)}</span>
-          <span class="oc-metric-cue mono">${esc(m.cue)}</span>
+          <span class="oc-metric-title">${esc(zh ? (OC_METRIC_ZH[m.title] || m.title) : m.title)}</span>
+          <span class="oc-metric-cue mono">${esc(zh ? (OC_CUE_ZH[m.cue] || m.cue) : m.cue)}</span>
         </div>
         <div class="oc-bar-list">
           ${m.rows.map((r, idx) => {
@@ -1412,7 +2003,7 @@
                 </div>
                 <div class="oc-bar-track-wrap">
                   ${r.val === 0
-                    ? `<span class="oc-zero-pill mono ${isAg ? "" : "is-neutral"}">${esc(r.zeroBadge || "0")}</span><span class="oc-zero-note mono">${isAg ? "isolated · zero leakage" : esc(r.sub)}</span>`
+                    ? `<span class="oc-zero-pill mono ${isAg ? "" : "is-neutral"}">${esc(r.zeroBadge || "0")}</span><span class="oc-zero-note mono">${isAg ? (zh ? "完全隔离 · 零泄漏" : "isolated · zero leakage") : esc(r.sub)}</span>`
                     : `<div class="oc-bar-track"><div class="oc-bar-fill tone-${esc(r.tone)}" style="width:${pct.toFixed(1)}%;animation-delay:${delayMs}ms;"></div></div>`}
                 </div>
               </div>
@@ -1436,6 +2027,7 @@
 
   buildOfficialCompareTabs();
   renderOfficialComparison();
+  langListeners.push(() => renderOfficialComparison());
   restartPillProgress($("#ocUpstreamTabs"));
 
   const ocCycle = createAmbientCycle({
@@ -2248,6 +2840,7 @@
       nodeSub: "[agent] RO",
       color: "#6366F1",
       explain: "Read-only planner maps architecture & scope into plan.md — serialized identically in Markdown and WebUI canvas.",
+      explainZh: "只读规划角色梳理架构与改动范围并输出 plan.md——在 Markdown 源码与 WebUI 画布间无损序列化。",
     },
     {
       id: "freeze",
@@ -2258,6 +2851,7 @@
       nodeSub: "[tool] SHA-256",
       color: "#D97706",
       explain: "Zero-LLM deterministic host gate hashes tests/** with O_NOFOLLOW before any write role launches.",
+      explainZh: "零大模型调用的宿主机确定性闸门，在任何读写角色启动前通过 O_NOFOLLOW 对 tests/** 哈希冻结。",
     },
     {
       id: "loop",
@@ -2268,6 +2862,7 @@
       nodeSub: "+ debugger (fail)",
       color: "#0284C7",
       explain: "Shared-worktree loop chains coder & conditional debugger with automatic git checkpoints on each iteration.",
+      explainZh: "在共享 worktree 上串联 coder 与条件触发的 debugger，每轮迭代自动生成 git 检查点。",
     },
     {
       id: "hook",
@@ -2278,6 +2873,7 @@
       nodeSub: "[workflow] hook",
       color: "#6366F1",
       explain: "Diff hook triggers an upstream specialist workflow (built-in/NVlabs/nanolize) only when complexity crosses threshold.",
+      explainZh: "仅当 Diff 规模超过阈值时，自动触发上游专业工作流（built-in/NVlabs/nanolize）精简重构。",
     },
     {
       id: "verify",
@@ -2288,6 +2884,7 @@
       nodeSub: "PASS · apply",
       color: "#10B981",
       explain: "Host verifies hashes and tests with zero API keys; any visual edit in custom/webui/*.html decompiles back to clean Markdown.",
+      explainZh: "宿主机在零 API 密钥环境下独立校验哈希与测试；画布中的任何可视化调整均可反向编译为干净的 Markdown。",
     },
   ];
   let activeSyncIdx = 0;
@@ -2301,13 +2898,16 @@
     const explainEl = $("#syncActiveExplain");
     if (!mdHost || !canvasHost) return;
     const noAnim = reducedMotion();
+    const zh = currentLang === "zh";
     const cur = SYNC_STEPS[activeSyncIdx] || SYNC_STEPS[0];
 
     if (dirLabel) {
-      dirLabel.textContent = syncDirection === "render" ? "MD → WebUI render" : "WebUI → MD decompile";
+      dirLabel.textContent = syncDirection === "render"
+        ? (zh ? "MD → WebUI 渲染" : "MD → WebUI render")
+        : (zh ? "WebUI → MD 反编译" : "WebUI → MD decompile");
     }
     if (explainEl) {
-      explainEl.textContent = `${cur.nodeTitle} · ${cur.explain}`;
+      explainEl.textContent = `${cur.nodeTitle} · ${zh ? (cur.explainZh || cur.explain) : cur.explain}`;
     }
 
     mdHost.innerHTML = SYNC_STEPS.map((st, idx) => {
@@ -2410,6 +3010,7 @@
     });
   }
   renderFlowSyncShowcase();
+  langListeners.push(() => renderFlowSyncShowcase());
 
   const flowSyncCycle = createAmbientCycle({
     intervalMs: 3600,
@@ -2426,39 +3027,63 @@
   const BP_LAYERS = {
     all: {
       kicker: "ALL 5 LAYERS",
+      kickerZh: "全部 5 层架构",
       title: "Orthographic Trust-Boundary Map",
+      titleZh: "五层信任边界拓扑图",
       desc: "Specialists execute inside an ephemeral worktree and OS sandbox; the Host SHA-256 Gate runs outside with zero API keys before any diff can apply.",
+      descZh: "专业 Agent 严格运行在临时 worktree 与操作系统沙箱内；宿主机 SHA-256 闸门在容器外以零 API 密钥完成独立校验后，才允许显式应用补丁。",
       chips: ["Host Process", "$AGPKG_HOME", "bwrap / Seatbelt", "O_NOFOLLOW SHA-256", "FLOW.md Engine"],
+      chipsZh: ["宿主机进程", "$AGPKG_HOME", "bwrap / Seatbelt 沙箱", "O_NOFOLLOW SHA-256", "FLOW.md 引擎"],
     },
     host: {
       kicker: "LAYER 01 · HOST PROCESS",
+      kickerZh: "层级 01 · 宿主机进程",
       title: "Host Session & Explicit Apply",
+      titleZh: "宿主机主会话与显式应用",
       desc: "Runs agpkg prepare, verify, and apply. Keeps main-session context flat (14.7k median) and never lets subagents touch live repo files directly.",
+      descZh: "负责调度 prepare、verify 与 apply。保持主会话上下文稳定（中位峰值 14.7k），绝不允许子 Agent 直接修改宿主机工作区。",
       chips: ["0 pre-verify edits", "0 global dotfile writes", "Explicit agpkg apply"],
+      chipsZh: ["校验前 0 改动", "0 全局配置写入", "显式 agpkg apply"],
     },
     store: {
       kicker: "LAYER 02 · $AGPKG_HOME",
+      kickerZh: "层级 02 · $AGPKG_HOME",
       title: "Content-Addressed Package Store & Private Venvs",
+      titleZh: "内容寻址包仓库与私有虚拟环境",
       desc: "Pins every upstream recipe to an exact 40-char Git SHA inside a private .venv with isolated shims and run-scoped 0600 MCP configs.",
+      descZh: "将每个上游配方锁定至精确的 40 位 Git SHA，并构建独立私有 .venv、隔离 shim 与 0600 权限的按次 MCP 配置。",
       chips: ["40-char Git SHA", "Private .venv", "0600 MCP backup/restore"],
+      chipsZh: ["40 位 Git SHA", "私有 .venv", "0600 MCP 备份恢复"],
     },
     sandbox: {
       kicker: "LAYER 03 · OS SANDBOX & WORKTREE",
+      kickerZh: "层级 03 · OS 沙箱与 WORKTREE",
       title: "Ephemeral Git Worktree + Kernel Confinement",
+      titleZh: "临时 Git Worktree + 内核级沙箱隔离",
       desc: "Detached git worktree wrapped in Linux bubblewrap (bwrap) or macOS Seatbelt. Strips hidden paths and seals git history against leaks.",
+      descZh: "使用独立 detached git worktree 并叠加 Linux bwrap 或 macOS Seatbelt 限制，剥离隐藏路径并密封 git 历史防泄漏。",
       chips: ["git worktree --detach", "Linux bwrap (6 runs)", "macOS Seatbelt (6 probes)"],
+      chipsZh: ["git worktree --detach", "Linux bwrap（6 次实测）", "macOS Seatbelt（6 项探针）"],
     },
     gate: {
       kicker: "LAYER 04 · HOST SHA-256 GATE",
+      kickerZh: "层级 04 · 宿主机 SHA-256 闸门",
       title: "Independent Verification Outside Worktree",
+      titleZh: "容器外独立密码学校验",
       desc: "Host re-hashes every frozen path with O_NOFOLLOW and executes tests/judges in a zero-API-key allowlisted environment. Any 1-byte edit fails closed (Exit 5).",
+      descZh: "宿主机使用 O_NOFOLLOW 复核每个冻结路径的哈希，并在零 API 密钥白名单环境中运行测试；哪怕 1 字节篡改也会触发 Exit 5 阻断。",
       chips: ["O_NOFOLLOW SHA-256", "0 API keys in verify", "EXIT 5 on tamper"],
+      chipsZh: ["O_NOFOLLOW SHA-256", "校验期 0 API 密钥", "篡改触发 EXIT 5"],
     },
     flow: {
-      kicker: "LAYER 05 · FLOW.MD ENGINE",
+      kicker: "LAYER 05 · FLOW.md ENGINE",
+      kickerZh: "层级 05 · FLOW.md 状态机引擎",
       title: "Checkpointed Multi-Stage State Machine",
+      titleZh: "带检查点的多阶段编排状态机",
       desc: "Chains [agent], [workflow], and deterministic [tool] gates on one worktree with diff hooks, NL judge clauses, and instant checkpoint rollback.",
+      descZh: "在同一个 worktree 上串联 [agent]、[workflow] 与确定性 [tool] 闸门，支持 Diff 钩子、断言判官与失败自动回滚。",
       chips: ["3.15× speedup (Suite 5C)", "−42.3% main ctx", "Auto checkpoint rollback"],
+      chipsZh: ["3.15× 加速（Suite 5C）", "主上下文减少 42.3%", "自动检查点回滚"],
     },
   };
 
@@ -2474,12 +3099,66 @@
   ];
 
   const FLOW_STAGES = [
-    { layer: "store", title: "01 · Freeze tests/** & Provision Worktree", diff: "+0 lines · clean", desc: "Host snapshots SHA-256 digests of tests/** and allocates a detached worktree from $AGPKG_HOME.", ckpts: ["ckpt-0 (base)"] },
-    { layer: "sandbox", title: "02 · Read-Only Planning (@brainstorm)", diff: "+0 lines · RO", desc: "Dispatches agpkg-runner-ro with write tools disabled to produce an unbiased edit plan.", ckpts: ["ckpt-0 (base)", "plan.md"] },
-    { layer: "sandbox", title: "03 · Scoped Implementation (@coder)", diff: "+118 / −24 lines", desc: "Writes surgical code changes inside the worktree while tests/** remain SHA-256 frozen.", ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)"] },
-    { layer: "flow", title: "04 · Diff Hook Triggered (@reviewer RO)", diff: "+214 lines > 200", desc: "Deterministic diff threshold fires an automatic read-only review pass before committing checkpoint #2.", ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)", "hook-pass"] },
-    { layer: "flow", title: "05 · Conditional Repair Loop (@debugger)", diff: "pytest green ✓", desc: "Only wakes when tests fail; auto-skips on green runs to save tokens and wall-clock time.", ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)", "ckpt-2 (green)"] },
-    { layer: "gate", title: "06 · Host SHA-256 Verify & Explicit Apply", diff: "PASS · 0 tamper", desc: "Host verifies O_NOFOLLOW hashes with 0 API keys. Only after PASS can you explicitly run agpkg apply.", ckpts: ["ckpt-0", "ckpt-1", "ckpt-2", "VERIFIED ✓"] },
+    {
+      layer: "store",
+      title: "01 · Freeze tests/** & Provision Worktree",
+      titleZh: "01 · 冻结 tests/** 并分配 Worktree",
+      diff: "+0 lines · clean",
+      diffZh: "+0 行 · 干净基线",
+      desc: "Host snapshots SHA-256 digests of tests/** and allocates a detached worktree from $AGPKG_HOME.",
+      descZh: "宿主机记录 tests/** 的 SHA-256 摘要，并从 $AGPKG_HOME 分配独立 detached worktree。",
+      ckpts: ["ckpt-0 (base)"],
+    },
+    {
+      layer: "sandbox",
+      title: "02 · Read-Only Planning (@brainstorm)",
+      titleZh: "02 · 只读架构规划（@brainstorm）",
+      diff: "+0 lines · RO",
+      diffZh: "+0 行 · 只读",
+      desc: "Dispatches agpkg-runner-ro with write tools disabled to produce an unbiased edit plan.",
+      descZh: "调度禁用写入权限的 agpkg-runner-ro 只读子 Agent，生成客观改动计划。",
+      ckpts: ["ckpt-0 (base)", "plan.md"],
+    },
+    {
+      layer: "sandbox",
+      title: "03 · Scoped Implementation (@coder)",
+      titleZh: "03 · 受限目录实现（@coder）",
+      diff: "+118 / −24 lines",
+      diffZh: "+118 / −24 行",
+      desc: "Writes surgical code changes inside the worktree while tests/** remain SHA-256 frozen.",
+      descZh: "在隔离 worktree 内完成精确代码改动，同时 tests/** 保持 SHA-256 冻结。",
+      ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)"],
+    },
+    {
+      layer: "flow",
+      title: "04 · Diff Hook Triggered (@reviewer RO)",
+      titleZh: "04 · 触发 Diff 钩子（@reviewer 只读审查）",
+      diff: "+214 lines > 200",
+      diffZh: "+214 行 > 200 阈值",
+      desc: "Deterministic diff threshold fires an automatic read-only review pass before committing checkpoint #2.",
+      descZh: "确定性 Diff 行数阈值自动触发只读审查，审查通过后提交检查点 #2。",
+      ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)", "hook-pass"],
+    },
+    {
+      layer: "flow",
+      title: "05 · Conditional Repair Loop (@debugger)",
+      titleZh: "05 · 条件修复循环（@debugger）",
+      diff: "pytest green ✓",
+      diffZh: "pytest 全绿 ✓",
+      desc: "Only wakes when tests fail; auto-skips on green runs to save tokens and wall-clock time.",
+      descZh: "仅在测试失败时唤醒修复；测试一次通过则自动跳过，节省 Token 与耗时。",
+      ckpts: ["ckpt-0 (base)", "ckpt-1 (coder)", "ckpt-2 (green)"],
+    },
+    {
+      layer: "gate",
+      title: "06 · Host SHA-256 Verify & Explicit Apply",
+      titleZh: "06 · 宿主机 SHA-256 校验与显式应用",
+      diff: "PASS · 0 tamper",
+      diffZh: "通过 · 0 篡改",
+      desc: "Host verifies O_NOFOLLOW hashes with 0 API keys. Only after PASS can you explicitly run agpkg apply.",
+      descZh: "宿主机以零 API 密钥复核 O_NOFOLLOW 哈希；仅当全部通过后，才可显式执行 agpkg apply。",
+      ckpts: ["ckpt-0", "ckpt-1", "ckpt-2", "VERIFIED ✓"],
+    },
   ];
 
   let activeBpLayer = "all";
@@ -2488,20 +3167,22 @@
 
   function renderBlueprintAndFlow() {
     const svgHost = $("#archSvgHost");
+    const mobStackHost = $("#archMobileStack");
     const linesHost = $("#flowSourceLines");
     const noAnim = reducedMotion();
+    const zh = currentLang === "zh";
 
     const activeLayer = activeBpLayer === "all" ? FLOW_STAGES[activeFlowStage].layer : activeBpLayer;
     const isLit = (k) => activeBpLayer === "all" ? activeLayer === k : activeBpLayer === k;
 
     if (svgHost) {
       svgHost.innerHTML = `
-        <svg viewBox="0 0 640 374" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive orthographic architecture blueprint">
+        <svg viewBox="0 0 640 374" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${zh ? "交互式五层信任边界架构图" : "Interactive orthographic architecture blueprint"}">
           <!-- Worktree Boundary Container -->
           <rect x="242" y="20" width="378" height="222" rx="22" fill="var(--tint-indigo)" opacity="0.28" stroke="var(--border-indigo)" stroke-width="1.6" stroke-dasharray="6 4"/>
-          <text x="260" y="42" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--accent-indigo)">EPHEMERAL ISOLATION BOUNDARY (WORKTREE + SANDBOX)</text>
+          <text x="260" y="42" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="var(--accent-indigo)">${zh ? "临时隔离边界（WORKTREE + OS 沙箱）" : "EPHEMERAL ISOLATION BOUNDARY (WORKTREE + SANDBOX)"}</text>
 
-          <!-- Orthogonal Circuit Paths (Clean vertical port into Gate + Sandbox<->FLOW connector) -->
+          <!-- Orthogonal Circuit Paths -->
           <path id="bpPath1" d="M 192 92 H 264" stroke="#6366F1" stroke-width="2.2"/>
           <path id="bpPath2" d="M 110 140 V 188" stroke="#0284C7" stroke-width="2"/>
           <path id="bpPathSync" d="M 436 140 H 452" stroke="#38BDF8" stroke-width="2.2"/>
@@ -2515,51 +3196,51 @@
           <!-- Node 1: Host Process -->
           <g class="bp-node" data-bp-click="host" style="cursor:pointer;" transform="translate(22, 46)">
             <rect x="0" y="0" width="170" height="94" rx="16" fill="var(--svg-card-fill)" stroke="${isLit("host") ? "#10B981" : "var(--border)"}" stroke-width="${isLit("host") ? 2.4 : 1.3}"/>
-            <text x="16" y="24" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="var(--accent-verify)">01 · HOST PROCESS</text>
-            <text x="16" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="800" fill="var(--ink)">Main Session</text>
-            <text x="16" y="66" font-family="JetBrains Mono, monospace" font-size="9.5" fill="var(--ink-muted)">flat ctx · 0 MCP</text>
-            <text x="16" y="81" font-family="JetBrains Mono, monospace" font-size="9.5" fill="var(--accent-verify)">explicit apply</text>
+            <text x="16" y="24" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--accent-verify)">${zh ? "01 · 宿主机进程" : "01 · HOST PROCESS"}</text>
+            <text x="16" y="46" font-family="Plus Jakarta Sans, sans-serif" font-size="14.5" font-weight="800" fill="var(--ink)">${zh ? "主会话" : "Main Session"}</text>
+            <text x="16" y="66" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--ink-muted)">${zh ? "稳定上下文 · 0 MCP" : "flat ctx · 0 MCP"}</text>
+            <text x="16" y="82" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--accent-verify)">${zh ? "显式 apply 应用" : "explicit apply"}</text>
           </g>
 
           <!-- Node 2: $AGPKG_HOME -->
           <g class="bp-node" data-bp-click="store" style="cursor:pointer;" transform="translate(22, 188)">
             <rect x="0" y="0" width="170" height="60" rx="14" fill="var(--svg-card-fill)" stroke="${isLit("store") ? "#0284C7" : "var(--border)"}" stroke-width="${isLit("store") ? 2.4 : 1.3}"/>
-            <text x="16" y="23" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="var(--accent-blue)">02 · $AGPKG_HOME</text>
-            <text x="16" y="43" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800" fill="var(--ink)">Pinned SHA + .venv</text>
+            <text x="16" y="23" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" fill="var(--accent-blue)">02 · $AGPKG_HOME</text>
+            <text x="16" y="44" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800" fill="var(--ink)">${zh ? "锁定 SHA + .venv" : "Pinned SHA + .venv"}</text>
           </g>
 
           <!-- Node 3: OS Sandbox & Worktree -->
           <g class="bp-node" data-bp-click="sandbox" style="cursor:pointer;" transform="translate(264, 58)">
             ${isLit("sandbox") ? `<rect x="-5" y="-5" width="182" height="174" rx="20" fill="#6366F1" opacity="0.10"/>` : ""}
             <rect x="0" y="0" width="172" height="164" rx="16" fill="var(--svg-card-fill)" stroke="${isLit("sandbox") ? "#6366F1" : "var(--border)"}" stroke-width="${isLit("sandbox") ? 2.6 : 1.3}"/>
-            <text x="14" y="24" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="700" fill="var(--accent-indigo)">03 · OS SANDBOX</text>
+            <text x="14" y="24" font-family="JetBrains Mono, monospace" font-size="9.8" font-weight="700" fill="var(--accent-indigo)">${zh ? "03 · OS 沙箱" : "03 · OS SANDBOX"}</text>
             <text x="14" y="45" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" fill="var(--ink)">Git Worktree</text>
             <rect x="14" y="58" width="144" height="26" rx="8" fill="var(--canvas)" stroke="var(--hairline)"/>
-            <text x="24" y="74.5" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-secondary)">bwrap / Seatbelt</text>
+            <text x="24" y="75" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-secondary)">bwrap / Seatbelt</text>
             <rect x="14" y="92" width="144" height="26" rx="8" fill="var(--tint-amber)" stroke="var(--border-amber)"/>
-            <text x="24" y="108.5" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="700" fill="var(--accent-amber)">tests/** FROZEN</text>
+            <text x="24" y="109" font-family="JetBrains Mono, monospace" font-size="9.8" font-weight="700" fill="var(--accent-amber)">${zh ? "tests/** 已冻结" : "tests/** FROZEN"}</text>
             <rect x="14" y="126" width="144" height="24" rx="8" fill="var(--canvas)"/>
-            <text x="24" y="141.5" font-family="JetBrains Mono, monospace" font-size="9" fill="var(--ink-muted)">0600 scoped MCP</text>
+            <text x="24" y="142" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-muted)">${zh ? "0600 隔离 MCP" : "0600 scoped MCP"}</text>
           </g>
 
           <!-- Node 5: FLOW.md Engine -->
           <g class="bp-node" data-bp-click="flow" style="cursor:pointer;" transform="translate(452, 58)">
             <rect x="0" y="0" width="150" height="164" rx="16" fill="var(--svg-card-fill)" stroke="${isLit("flow") ? "#38BDF8" : "var(--border)"}" stroke-width="${isLit("flow") ? 2.4 : 1.3}"/>
-            <text x="14" y="24" font-family="JetBrains Mono, monospace" font-size="9.2" font-weight="700" fill="var(--accent-blue)">05 · FLOW.MD</text>
-            <text x="14" y="45" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" fill="var(--ink)">State Engine</text>
-            <text x="14" y="70" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-secondary)">• [agent] nodes</text>
-            <text x="14" y="90" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-secondary)">• [tool] gates</text>
-            <text x="14" y="110" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-secondary)">• diff hooks</text>
-            <text x="14" y="130" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--accent-verify)">• ckpt rollback</text>
+            <text x="14" y="24" font-family="JetBrains Mono, monospace" font-size="9.8" font-weight="700" fill="var(--accent-blue)">05 · FLOW.md</text>
+            <text x="14" y="45" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="800" fill="var(--ink)">${zh ? "编排状态机" : "State Engine"}</text>
+            <text x="14" y="70" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-secondary)">• [agent] ${zh ? "角色" : "nodes"}</text>
+            <text x="14" y="90" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-secondary)">• [tool] ${zh ? "闸门" : "gates"}</text>
+            <text x="14" y="110" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-secondary)">• ${zh ? "Diff 触发钩子" : "diff hooks"}</text>
+            <text x="14" y="130" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--accent-verify)">• ${zh ? "检查点回滚" : "ckpt rollback"}</text>
           </g>
 
-          <!-- Node 4: Host SHA-256 Gate (Unambiguously OUTSIDE worktree!) -->
+          <!-- Node 4: Host SHA-256 Gate -->
           <g class="bp-node" data-bp-click="gate" style="cursor:pointer;" transform="translate(22, 274)">
             <rect x="0" y="0" width="598" height="82" rx="18" fill="${flowTamperState ? "var(--tint-danger)" : "var(--tint-verify)"}" stroke="${flowTamperState ? "#F43F5E" : isLit("gate") ? "#10B981" : "var(--border-verify)"}" stroke-width="${isLit("gate") || flowTamperState ? 2.4 : 1.5}"/>
-            <text x="20" y="28" font-family="JetBrains Mono, monospace" font-size="10" font-weight="800" fill="${flowTamperState ? "var(--accent-danger)" : "var(--accent-verify)"}">04 · HOST SHA-256 GATE — RUNS OUTSIDE WORKTREE (0 API KEYS)</text>
-            <text x="20" y="53" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="800" fill="var(--ink)">${flowTamperState ? "EXIT 5 · Tamper blocked — rolled back to ckpt-1 (Host 0B changed)" : "Independent O_NOFOLLOW hash check + allowlisted pytest"}</text>
+            <text x="20" y="28" font-family="JetBrains Mono, monospace" font-size="10.4" font-weight="800" fill="${flowTamperState ? "var(--accent-danger)" : "var(--accent-verify)"}">${zh ? "04 · 宿主机 SHA-256 闸门 — 运行在容器外（0 API 密钥）" : "04 · HOST SHA-256 GATE — RUNS OUTSIDE WORKTREE (0 API KEYS)"}</text>
+            <text x="20" y="53" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="800" fill="var(--ink)">${flowTamperState ? (zh ? "EXIT 5 · 已阻断篡改并回滚至 ckpt-1（宿主机 0B 改动）" : "EXIT 5 · Tamper blocked — rolled back to ckpt-1 (Host 0B changed)") : (zh ? "独立 O_NOFOLLOW 哈希复核 + 白名单 pytest 执行" : "Independent O_NOFOLLOW hash check + allowlisted pytest")}</text>
             <rect x="468" y="22" width="112" height="38" rx="12" fill="var(--svg-card-fill)" stroke="${flowTamperState ? "#F43F5E" : "#10B981"}"/>
-            <text x="524" y="45" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="800" fill="${flowTamperState ? "var(--accent-danger)" : "var(--accent-verify)"}">${flowTamperState ? "EXIT 5" : "PASS ✓"}</text>
+            <text x="524" y="45" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="800" fill="${flowTamperState ? "var(--accent-danger)" : "var(--accent-verify)"}">${flowTamperState ? "EXIT 5" : (zh ? "通过 ✓" : "PASS ✓")}</text>
           </g>
         </svg>
       `;
@@ -2575,13 +3256,73 @@
       });
     }
 
+    // Mobile-native readable HTML trust-boundary stack (<=600px, >=12px text)
+    if (mobStackHost) {
+      mobStackHost.innerHTML = `
+        <div class="bm-card ${isLit("host") ? "is-lit" : ""}" data-bp-mob="host">
+          <div class="bm-head">
+            <span class="bm-kicker mono">${zh ? "01 · 宿主机进程" : "01 · HOST PROCESS"}</span>
+            <span class="bm-tag is-verify mono">${zh ? "显式 apply" : "explicit apply"}</span>
+          </div>
+          <div class="bm-title">${zh ? "主会话（稳定上下文 · 0 MCP）" : "Main Session (flat ctx · 0 MCP)"}</div>
+        </div>
+        <div class="bm-card ${isLit("store") ? "is-lit" : ""}" data-bp-mob="store">
+          <div class="bm-head">
+            <span class="bm-kicker mono">02 · $AGPKG_HOME</span>
+            <span class="bm-tag mono">40-char SHA</span>
+          </div>
+          <div class="bm-title">${zh ? "内容寻址包仓库 + 私有 .venv" : "Pinned SHA Store + Private .venv"}</div>
+        </div>
+        <div class="bm-boundary">
+          <div class="bm-boundary-label mono">${zh ? "临时隔离边界（WORKTREE + OS 沙箱）" : "EPHEMERAL ISOLATION BOUNDARY"}</div>
+          <div class="bm-card ${isLit("sandbox") ? "is-lit" : ""}" data-bp-mob="sandbox">
+            <div class="bm-head">
+              <span class="bm-kicker mono">${zh ? "03 · OS 沙箱" : "03 · OS SANDBOX"}</span>
+              <span class="bm-tag is-amber mono">${zh ? "tests/** 冻结" : "tests/** FROZEN"}</span>
+            </div>
+            <div class="bm-title">Git Worktree · bwrap / Seatbelt</div>
+            <div class="bm-tags mono">
+              <span class="bm-tag">${zh ? "0600 隔离 MCP" : "0600 scoped MCP"}</span>
+            </div>
+          </div>
+          <div class="bm-card ${isLit("flow") ? "is-lit" : ""}" data-bp-mob="flow">
+            <div class="bm-head">
+              <span class="bm-kicker mono">05 · FLOW.md</span>
+              <span class="bm-tag is-verify mono">${zh ? "检查点回滚" : "ckpt rollback"}</span>
+            </div>
+            <div class="bm-title">${zh ? "多阶段编排状态机" : "Checkpointed State Engine"}</div>
+            <div class="bm-tags mono">
+              <span class="bm-tag">[agent]</span>
+              <span class="bm-tag">[tool]</span>
+              <span class="bm-tag">${zh ? "Diff 钩子" : "diff hooks"}</span>
+            </div>
+          </div>
+        </div>
+        <div class="bm-card is-gate ${flowTamperState ? "is-tamper" : ""} ${isLit("gate") ? "is-lit" : ""}" data-bp-mob="gate">
+          <div class="bm-head">
+            <span class="bm-kicker mono">${zh ? "04 · 宿主机 SHA-256 闸门（容器外）" : "04 · HOST SHA-256 GATE (OUTSIDE)"}</span>
+            <span class="bm-tag is-verify mono">${flowTamperState ? "EXIT 5" : (zh ? "通过 ✓" : "PASS ✓")}</span>
+          </div>
+          <div class="bm-title">${zh ? "独立 O_NOFOLLOW 哈希复核 · 0 API 密钥" : "O_NOFOLLOW hash check · 0 API keys"}</div>
+        </div>
+      `;
+      $$("[data-bp-mob]", mobStackHost).forEach((el) => {
+        el.addEventListener("click", () => {
+          activeBpLayer = el.getAttribute("data-bp-mob");
+          $$("[data-bp-layer]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-bp-layer") === activeBpLayer));
+          renderBlueprintAndFlow();
+        });
+      });
+    }
+
     // Update Inspector Bar
     const info = BP_LAYERS[activeBpLayer] || BP_LAYERS.all;
     const cEl = $("#archStepCounter"), tEl = $("#archStepTitle"), dEl = $("#archStepDesc"), chEl = $("#archInspectorChips");
-    if (cEl) cEl.textContent = info.kicker;
-    if (tEl) tEl.textContent = info.title;
-    if (dEl) dEl.textContent = info.desc;
-    if (chEl) chEl.innerHTML = info.chips.map((c) => `<span class="bp-chip">${esc(c)}</span>`).join("");
+    if (cEl) cEl.textContent = zh ? (info.kickerZh || info.kicker) : info.kicker;
+    if (tEl) tEl.textContent = zh ? (info.titleZh || info.title) : info.title;
+    if (dEl) dEl.textContent = zh ? (info.descZh || info.desc) : info.desc;
+    const chips = zh ? (info.chipsZh || info.chips) : info.chips;
+    if (chEl) chEl.innerHTML = chips.map((c) => `<span class="bp-chip">${esc(c)}</span>`).join("");
 
     // Render Synchronized FLOW.md Editor Lines
     if (linesHost) {
@@ -2609,12 +3350,14 @@
     const st = FLOW_STAGES[activeFlowStage];
     const pill = $("#flowSimStatusPill"), ft = $("#flowSimTitle"), fd = $("#flowSimDesc"), fdiff = $("#flowSimDiffPill"), fck = $("#flowSimCkpts");
     if (pill) {
-      pill.textContent = flowTamperState ? "ROLLBACK · EXIT 5" : `STAGE ${activeFlowStage + 1} / ${FLOW_STAGES.length}`;
+      pill.textContent = flowTamperState
+        ? (zh ? "已回滚 · EXIT 5" : "ROLLBACK · EXIT 5")
+        : (zh ? `阶段 ${activeFlowStage + 1} / ${FLOW_STAGES.length}` : `STAGE ${activeFlowStage + 1} / ${FLOW_STAGES.length}`);
       pill.className = `editor-status-pill mono ${flowTamperState ? "is-danger" : activeFlowStage === 5 ? "is-verify" : ""}`;
     }
-    if (ft) ft.textContent = flowTamperState ? "Tamper Detected → Automatic Checkpoint Rollback" : st.title;
-    if (fd) fd.textContent = flowTamperState ? "A simulated 1-byte modification inside tests/** failed host SHA-256 verification (Exit 5). The worktree rolled back cleanly to ckpt-1 with 0 bytes modified on the host." : st.desc;
-    if (fdiff) fdiff.textContent = flowTamperState ? "EXIT 5 · REVERTED" : st.diff;
+    if (ft) ft.textContent = flowTamperState ? (zh ? "检测到篡改 → 自动回滚检查点" : "Tamper Detected → Automatic Checkpoint Rollback") : (zh ? (st.titleZh || st.title) : st.title);
+    if (fd) fd.textContent = flowTamperState ? (zh ? "模拟对 tests/** 篡改 1 字节触发宿主机 SHA-256 校验失败（Exit 5）。Worktree 已干净回滚至 ckpt-1，宿主机 0 字节受影响。" : "A simulated 1-byte modification inside tests/** failed host SHA-256 verification (Exit 5). The worktree rolled back cleanly to ckpt-1 with 0 bytes modified on the host.") : (zh ? (st.descZh || st.desc) : st.desc);
+    if (fdiff) fdiff.textContent = flowTamperState ? (zh ? "EXIT 5 · 已回滚" : "EXIT 5 · REVERTED") : (zh ? (st.diffZh || st.diff) : st.diff);
     if (fck) {
       fck.innerHTML = st.ckpts.map((c, idx) =>
         `<span class="ckpt-pill ${flowTamperState && idx === st.ckpts.length - 1 ? "is-reverted" : "is-done"}">${esc(c)}</span>`
@@ -2649,6 +3392,7 @@
   });
 
   renderBlueprintAndFlow();
+  langListeners.push(() => renderBlueprintAndFlow());
 
   // =========================================================================
   // 8. CHAPTER 6 · 6 INTEGRATED UPSTREAM SPECIALIST AGENTS (UNIFIED owner/repo)
@@ -2938,12 +3682,12 @@
       if (qsCopyBtn) {
         if (tab === "prompt") {
           qsCopyBtn.setAttribute("data-copy-target", "onePromptCode");
-          qsCopyBtn.setAttribute("data-default-label", "Copy 1-prompt");
-          qsCopyBtn.textContent = "Copy 1-prompt";
+          qsCopyBtn.setAttribute("data-default-label", t("ui.copyPrompt"));
+          qsCopyBtn.textContent = t("ui.copyPrompt");
         } else {
           qsCopyBtn.setAttribute("data-copy-target", "qsCliCopyPayload");
-          qsCopyBtn.setAttribute("data-default-label", "Copy setup & run");
-          qsCopyBtn.textContent = "Copy setup & run";
+          qsCopyBtn.setAttribute("data-default-label", t("ui.copySetup"));
+          qsCopyBtn.textContent = t("ui.copySetup");
         }
       }
     });
@@ -2965,10 +3709,13 @@
   // Search Catalog
   const SEARCH_INDEX = [
     { title: "Watch 38s Walkthrough Demo", sub: "1080p light video player with 5 clickable chapters", kind: "Video", action: () => { openDemoModal(); } },
-    { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 4-Harness Hub, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
+    { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 6-Harness Fan-Out, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
     { title: "Context-Isolation Arena", sub: "pypa/packaging 128k side-by-side comparison", kind: "Section", action: () => { location.hash = "#mental-model"; } },
     { title: "Comparison with Official", sub: "Official vs Skill vs Direct vs agpkg · Quadrant, FLOW Frontier, 300s, Radar", kind: "Section", action: () => { location.hash = "#benchmarks"; } },
+    { title: "Why agpkg? Prior-Art Positioning", sub: "Skills / APM · Native Worktree · Workflow DSL vs agpkg", kind: "Section", action: () => { location.hash = "#prior-art"; } },
     { title: "FLOW.md & Bidirectional WebUI Sync", sub: "agpkg flow sync · custom/markdown/*.flow.md ⇄ custom/webui/*.html", kind: "Section", action: () => { location.hash = "#architecture"; } },
+    { title: "5-File Declarative Package Blueprint", sub: "agpkg.toml, upstream.lock, install.sh, workflow.md, prompts/", kind: "Section", action: () => { location.hash = "#authoringBlueprint"; } },
+    { title: "Real Run Artifact & Verified Diff", sub: "agpkg run + agpkg verify + agpkg apply --branch feat/nanolize", kind: "Section", action: () => { location.hash = "#realRunArtifact"; } },
     { title: "Quickstart (3 steps or 1 prompt)", sub: "agpkg quickstart · zero global dotfile edits", kind: "Section", action: () => { location.hash = "#quickstart"; } },
     ...DATA.agents.map((a) => ({
       title: a.name,
@@ -3001,7 +3748,7 @@
             </div>
             <span class="search-item-kind mono">${esc(h.kind)}</span>
           </button>`).join("")
-      : `<div style="padding:18px;text-align:center;color:var(--ink-muted);font-size:13.5px;">No matching packages or sections.</div>`;
+      : `<div style="padding:18px;text-align:center;color:var(--ink-muted);font-size:13.5px;">${esc(t("ui.noSearch"))}</div>`;
     $$(".search-item", searchResults).forEach((btn, i) => {
       btn.addEventListener("click", () => {
         closeModals();
@@ -3062,4 +3809,6 @@
     sections.forEach((sec) => obs.observe(sec));
   }
   clearNavAboveHero();
+  // Apply initial language (default "en" or persisted "zh")
+  applyLanguage(currentLang);
 })();

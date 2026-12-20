@@ -25,7 +25,7 @@
 
 **Zero-pollution isolation for coding agents. Composable `FLOW.md` pipelines.**
 
-- **Zero extra burden on your main session:** Each specialist installs into `$AGPKG_HOME` with a pinned 40-char Git SHA (`upstream.lock`), private `.venv`, and run-scoped MCPs — executing via native subagents (`claude`, `codex`, `dsh`, `agy`) in a detached worktree with a host-side `O_NOFOLLOW` SHA-256 tamper gate, leaving **0** host workspace or dotfile edits before `agpkg apply`.
+- **Zero extra burden on your main session:** Each specialist installs into `$AGPKG_HOME` with a pinned 40-char Git SHA (`upstream.lock`), private `.venv`, and run-scoped MCPs — executing via native subagents across **6 harnesses** (`claude`, `codex`, `cursor`, `opencode`, `dsh`, `agy`) in a detached worktree with a host-side `O_NOFOLLOW` SHA-256 tamper gate, leaving **0** host workspace or dotfile edits before `agpkg apply`.
 - **Composable `FLOW.md` pipelines:** Chain specialists (`[agent]`, `[workflow]`, and deterministic `[tool]` `loop` / `hook` / `gate::*` primitives) on one shared worktree with git checkpoints and automatic rollback — no background daemon, no custom LLM loop.
 
 <p align="center">
@@ -40,7 +40,7 @@
 
 ## Quick Start
 
-Requires Python 3.11+, a Git repo, and any configured harness (`claude`, `codex`, `dsh`, or `agy`). Project-local only — never edits `~/.claude`, `~/.codex`, `~/.dsh`, or `~/.gemini`.
+Requires Python 3.11+, a Git repo, and any configured harness (`claude`, `codex`, `cursor`, `opencode`, `dsh`, or `agy`). Project-local only — never edits `~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode`, `~/.dsh`, or `~/.gemini`.
 
 ### Option 1 · CLI (3 commands)
 
@@ -53,13 +53,13 @@ agpkg apply <run_id> --branch feat/verified-change   # inspect first with --chec
 
 ### Option 2 · Start in 1 Prompt
 
-Paste into Claude Code (`claude`), Codex CLI (`codex`), DeepSeek Harness (`dsh`), or Antigravity (`agy`):
+Paste into Claude Code (`claude`), Codex CLI (`codex`), Cursor (`cursor`), OpenCode (`opencode`), DeepSeek Harness (`dsh`), or Antigravity (`agy`):
 
 ```text
-Initialize agpkg in this project without modifying ~/.claude, ~/.codex, ~/.dsh, or ~/.gemini.
+Initialize agpkg in this project without modifying ~/.claude, ~/.codex, ~/.cursor, ~/.config/opencode, ~/.dsh, or ~/.gemini.
 
 1. Run `agpkg quickstart --target . --harness auto --json` and inspect `agpkg playbook agentless`.
-2. Prepare the first role for your active harness (`claude`, `codex`, `dsh`, or `agy`):
+2. Prepare the first role for your active harness (`claude`, `codex`, `cursor`, `opencode`, `dsh`, or `agy`):
    `agpkg prepare agentless::localizer --target . --harness <harness> --freeze --json`
 3. Dispatch isolated `agpkg-runner-ro` and `agpkg-runner` subagents using each role's `boot_doc_path` and reusing `run_id`.
 4. Run `agpkg verify <run_id> --json` on the host, report the verdict, and finish with `agpkg finish <run_id> --cleanup --json`.
@@ -115,7 +115,7 @@ All six integrated specialist agents pin an exact 40-char Git SHA (`upstream.loc
 | [`DAGroup-PKU/ResearchBoost-Agent`](https://github.com/DAGroup-PKU/ResearchBoost-Agent) | `researchboost` | Optimize | `f55512ba` | Iterative numerical kernel optimization (incl. `asm-opt` SIMD overlay) |
 | [`codelion/openevolve`](https://github.com/codelion/openevolve) | `openevolve` | Optimize | `a183518d` | MAP-Elites evolutionary optimizer (`--engine native`, frozen `evaluator.py`) |
 | [`OpenAutoCoder/Agentless`](https://github.com/OpenAutoCoder/Agentless) | `agentless` | Build | `5ce5888b` | 3-stage fault localization, surgical repair & verification |
-| [`trailofbits/skills`](https://github.com/trailofbits/skills) | `trailofbits-skills` | Verify | `c8b88217` | 9 read-only security audit skill cards compiled across 4 harnesses |
+| [`trailofbits/skills`](https://github.com/trailofbits/skills) | `trailofbits-skills` | Verify | `c8b88217` | 9 read-only security audit skill cards compiled across 6 harnesses |
 | [`oraios/serena`](https://github.com/oraios/serena) | `serena` | Code-Nav | `09b14b9b` | 21-tool Pyright LSP semantic refactoring pack (isolated `SERENA_HOME`) |
 
 > Want another open-source specialist packaged in `agpkg`? **[Request an Agent Integration ↗](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)** (no PR required) or submit a declarative `export` PR via [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -130,6 +130,7 @@ All six integrated specialist agents pin an exact 40-char Git SHA (`upstream.loc
 
 - **8/8 Table-1 4-way (`NVlabs/nanolize`):** `agpkg` achieves **`−52.0%`** median shrink (`8/8` pass), **`14.7k`** main peak (`−89.0%` vs Official), and **`0`** pre-verify host edits — vs `nano-coding` Skill v1.1 (`−22.1%`, `84.7k` peak, `82` host edits) and Official 51-MCP plugin (`−45.5%`, `133.4k` peak, `2.75M` total tokens vs `1.43M`).
 - **6 matched upstreams + `300s` sensitivity:** **`0/31`** pre-verify host edits, **`0`** debris files (vs `30` Official / `17` Direct), and **`0`** main-session MCP bloat (vs `83` Official); `DAGroup-PKU/ResearchBoost-Agent` **`473.4×`** median (**`394.7×`** geomean) speedup (`6/6`), `codelion/openevolve` `70.91` (`18.7×`, `0` main ctx), and **`4/4`** tight-cap timeouts recovered under `300s` to `OpenAutoCoder/Agentless` `6/6`, `oraios/serena` `4/4` (`123` LSP), and `trailofbits/skills` `0.897` micro-F1.
+- **6-Harness Verification (`claude`, `codex`, `opencode`, `dsh`, `agy` live + `cursor` real CLI):** OpenCode `1.19.6` live on `deepseek/deepseek-flash` passed isolated `agentless::repairer` bugfix (`59.4s`, `0` pre-verify host edits, host SHA-256 `verify PASS`, `apply` + host `pytest` green) and read-only `trailofbits-skills::auditor` (`25.0s`, `2/2` TP, `0` FP, `0` edits); Cursor `cursor-agent@2026.10.16` passed real CLI/MCP config parsing (`cursor-agent mcp list`) and verbatim restore with `0` `~/.cursor/` edits (live Cursor LLM turns require `cursor-agent login` / `CURSOR_API_KEY`). See [OpenCode/Cursor/Wheel E2E JSON](docs/benchmarks/e2e_opencode_cursor_20261220.json).
 - **`FLOW.md` Part C (`N=4`, `~24k`-tok services):** 3-stage `Security -> Speed -> Shrink` won **`3/4`** services with **`3.15×`** median (**`1.57×`** geomean / `1.45×` mean) speedup (`170.2×` vs `54.1×`), `−42.3%` lower main peak (`18.7k` vs `32.5k`), and **`0`** pre-verify edits (vs `67`).
 
 > *Dataset & trade-offs:* Measured on `deepseek-flash` (`257` core + `13` addendum runs + `3` native smokes; `N=1` per LLM prompt, `10w+100r` idle-CPU kernel timing; small `N` on `OpenEvolve` `N=3` & `FLOW.md` Part C `N=4`). `nano-coding` Skill targets lightweight/greenfield coding; `trailofbits/skills` `300s` recovery had `1` decoy FP on `repo4`; `agpkg` spends `1.4×–3.0×` more combined tokens than bare no-plugin Direct prompting on several tasks. See **[Interactive Comparison](https://aziily.github.io/agpkg/#benchmarks)** and the **[Full Benchmark Report](docs/benchmarks/BENCHMARKS.md)** ([core JSON](docs/benchmarks/benchmark_results_20261218.json) · [addendum JSON](docs/benchmarks/benchmark_addendum_20261219.json)).
@@ -142,7 +143,7 @@ All six integrated specialist agents pin an exact 40-char Git SHA (`upstream.loc
 |---|---|
 | [Interactive Docs & Studio](https://aziily.github.io/agpkg/) · [Benchmarks](docs/benchmarks/BENCHMARKS.md) | 38s launch demo, Official vs `agpkg` charts, `FLOW.md` studio & full report |
 | [Architecture & Security](docs/ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) | `$AGPKG_HOME` isolation, `.agpkg/` flow sync, worktree sandbox & SHA-256 gate |
-| [Prior Art](docs/PRIOR_ART.md) · [Quickstart & Adapters](QUICKSTART.md) | Positioning vs `microsoft/apm`/worktrees, 4-harness setup ([ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md)) |
+| [Prior Art](docs/PRIOR_ART.md) · [Quickstart & Adapters](QUICKSTART.md) | Positioning vs `microsoft/apm`/worktrees, 6-harness setup ([ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md)) |
 | [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [简体中文](README_CN.md) | Milestones, [CHANGELOG.md](CHANGELOG.md), 4-track PRs (`bug`/`fix`/`feat`/`export`) & [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 
 Issues and PRs follow four tracks (`bug`, `fix`, `feat`, `export` — including no-PR [integration requests](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)); see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

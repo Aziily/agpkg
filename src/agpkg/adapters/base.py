@@ -166,6 +166,14 @@ def resolve_model(
 
         _provider, model = resolve_dsh_model(tier, model_profile, agpkg_home=agpkg_home)
         return model
+    elif harness == "opencode":
+        from agpkg.adapters.opencode import resolve_opencode_model
+
+        return resolve_opencode_model(tier, model_profile, agpkg_home=agpkg_home)
+    elif harness == "cursor":
+        from agpkg.adapters.cursor import resolve_cursor_model
+
+        return resolve_cursor_model(tier, model_profile, agpkg_home=agpkg_home)
     else:
         raise RecipeValidationError(f"Unsupported harness: {harness!r}")
 
@@ -450,6 +458,14 @@ def restore_mcp_config(manifest_or_path: dict[str, Any] | Path) -> bool:
         from agpkg.adapters.codex import restore_codex_mcp_config
 
         return restore_codex_mcp_config(manifest)
+    if fmt == "opencode_json" or harness == "opencode":
+        from agpkg.adapters.opencode import restore_opencode_mcp_config
+
+        return restore_opencode_mcp_config(manifest)
+    if fmt == "cursor_json" or harness == "cursor":
+        from agpkg.adapters.cursor import restore_cursor_mcp_config
+
+        return restore_cursor_mcp_config(manifest)
     return restore_json_mcp_config(manifest)
 
 

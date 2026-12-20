@@ -26,7 +26,7 @@ VALID_GATE_OPS: frozenset[str] = frozenset({"freeze", "verify", "checkpoint", "r
 VALID_HOOK_TRIGGERS: frozenset[str] = frozenset(
     {"after_step", "after_loop_iter", "before_promote", "on_diff_changed"}
 )
-VALID_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh")
+VALID_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode", "cursor")
 
 KNOWN_PROVENANCE_KINDS: frozenset[str] = frozenset(
     {
@@ -884,7 +884,7 @@ class FlowDocument(BaseModel):
     description: str = ""
     provenance: str = ""
     harnesses: list[HarnessName] = Field(
-        default_factory=lambda: ["claude", "agy", "codex", "dsh"],
+        default_factory=lambda: ["claude", "agy", "codex", "dsh", "opencode", "cursor"],
         min_length=1,
     )
     steps: list[FlowStep] = Field(min_length=1)

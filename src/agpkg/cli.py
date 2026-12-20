@@ -27,7 +27,7 @@ from agpkg.paths import (
 )
 from agpkg.redaction import redact_secrets
 
-HarnessName = Literal["claude", "agy", "codex", "dsh"]
+HarnessName = Literal["claude", "agy", "codex", "dsh", "opencode", "cursor"]
 ProviderKind = Literal[
     "anthropic",
     "openai",
@@ -36,7 +36,7 @@ ProviderKind = Literal[
     "openai-compatible",
     "ollama",
 ]
-ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh")
+ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode", "cursor")
 VALID_SANDBOX_MODES: frozenset[str] = frozenset({"native", "none"})
 
 
@@ -96,6 +96,8 @@ project_status = _lazy_callable("agpkg.project", "project_status")
 render_env_activate_script = _lazy_callable("agpkg.project", "render_env_activate_script")
 render_env_deactivate_script = _lazy_callable("agpkg.project", "render_env_deactivate_script")
 sync_project = _lazy_callable("agpkg.project", "sync_project")
+probe_cursor_status = _lazy_callable("agpkg.adapters.cursor", "probe_cursor_status")
+probe_opencode_version = _lazy_callable("agpkg.adapters.opencode", "probe_opencode_version")
 detect_installed_harnesses = _lazy_callable("agpkg.quickstart", "detect_installed_harnesses")
 run_quickstart = _lazy_callable("agpkg.quickstart", "run_quickstart")
 scaffold_recipe = _lazy_callable("agpkg.recipe_authoring", "scaffold_recipe")
@@ -124,7 +126,7 @@ _VALID_RECIPE_TIERS: tuple[str, ...] = ("verified_live", "install_tested", "expe
 app = typer.Typer(
     name="agpkg",
     help=(
-        "Isolated agent environment manager, native 4-harness subagent builder, "
+        "Isolated agent environment manager, native 6-harness subagent builder, "
         "worktree isolation, SHA-256 verification, and composable FLOW.md runtime."
     ),
     no_args_is_help=True,
@@ -268,6 +270,25 @@ def doctor(
     isolation_runtime = probe_isolation_runtime()
     platform = str(isolation_runtime["platform"])
 
+    harness_binaries: dict[str, dict[str, Any]] = {}
+    for h in ALL_HARNESSES:
+        entry: dict[str, Any] = {
+            "available": harness_probes[h]["available"],
+            "path": harness_probes[h]["binary"],
+        }
+        if h == "cursor":
+            cursor_info = probe_cursor_status(binary=harness_probes["cursor"]["binary"])
+            entry["version"] = cursor_info["version"]
+            entry["authenticated"] = cursor_info["authenticated"]
+            entry["auth_status"] = cursor_info["auth_status"]
+        elif h == "opencode":
+            entry["version"] = (
+                probe_opencode_version(binary=harness_probes["opencode"]["binary"])
+                if harness_probes["opencode"]["available"]
+                else None
+            )
+        harness_binaries[h] = entry
+
     checks: dict[str, Any] = {
         "agpkg_version": __version__,
         "python_version": sys.version.split()[0],
@@ -279,13 +300,7 @@ def doctor(
             "uv": _probe_binary("uv"),
             "node": _probe_binary("node"),
             "rg": _probe_binary("rg"),
-            **{
-                h: {
-                    "available": harness_probes[h]["available"],
-                    "path": harness_probes[h]["binary"],
-                }
-                for h in ALL_HARNESSES
-            },
+            **harness_binaries,
         },
         "isolation_runtime": isolation_runtime,
         "global_pollution_guard": {
@@ -296,6 +311,8 @@ def doctor(
             ).exists(),
             "host_dot_codex_exists": (home / ".codex").exists(),
             "host_dot_dsh_exists": (home / ".dsh").exists(),
+            "host_dot_cursor_exists": (home / ".cursor").exists(),
+            "host_opencode_config_exists": (home / ".config" / "opencode").exists(),
         },
     }
 
@@ -309,7 +326,13 @@ def doctor(
         typer.echo(f"agpkg {__version__} (Python {checks['python_version']}, {platform})")
         for name, info in checks["binaries"].items():
             status = "OK" if info["available"] else "MISSING"
-            typer.echo(f"  [{status}] {name}: {info['path'] or '-'}")
+            extras: list[str] = []
+            if info.get("version"):
+                extras.append(f"v{info['version']}")
+            if "auth_status" in info and info["available"]:
+                extras.append(f"auth={info['auth_status']}")
+            suffix = f" ({', '.join(extras)})" if extras else ""
+            typer.echo(f"  [{status}] {name}: {info['path'] or '-'}{suffix}")
         typer.echo(
             "  [OK] isolation runtime: native harness subagent + ephemeral git-worktree + "
             "host-side SHA-256 freeze/verify"
@@ -616,7 +639,7 @@ def project_init_cmd(
     harness: str | None = typer.Option(
         None,
         "--harness",
-        help="Optional comma-separated harnesses (claude,agy,codex,dsh or 'all').",
+        help="Optional comma-separated harnesses (claude,agy,codex,dsh,opencode,cursor or 'all').",
     ),
     workflow: Annotated[
         list[str] | None,
@@ -907,7 +930,7 @@ def init_cmd(
     harness: str = typer.Option(
         "claude,agy",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
     ),
     bootloader: bool = typer.Option(
         True, "--bootloader/--no-bootloader", help="Also generate reusable agpkg-runner subagent."
@@ -1317,7 +1340,7 @@ def mount_cmd(
     harness: str = typer.Option(
         "claude",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
     ),
     model_profile: str | None = typer.Option(
         None,
@@ -1358,7 +1381,7 @@ def prepare_cmd(
     harness: str = typer.Option(
         "claude",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
     ),
     model_profile: str | None = typer.Option(
         None,
@@ -2162,7 +2185,7 @@ def quickstart_cmd(
     harness: str = typer.Option(
         "auto",
         "--harness",
-        help="Harness selection: auto | all | comma-separated (claude,agy,codex,dsh).",
+        help="Harness selection: auto | all | comma-separated harness names.",
     ),
     model_profile: str | None = typer.Option(
         None,

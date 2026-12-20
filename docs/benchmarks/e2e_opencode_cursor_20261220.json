@@ -1,0 +1,151 @@
+{
+  "generated_at": "2026-12-20T18:20:35Z",
+  "host_dotfiles_unchanged": true,
+  "changed_host_dotfiles": [],
+  "summary": {
+    "all_passed": true,
+    "tests_passed": 4,
+    "tests_total": 4
+  },
+  "results": {
+    "opencode_live_bugfix": {
+      "test": "opencode_live_2turn_bugfix",
+      "harness": "opencode",
+      "opencode_version": "1.19.6",
+      "model": "deepseek/deepseek-flash",
+      "quickstart_passed": true,
+      "opencode_agent_list_runners": {
+        "agpkg_runner": true,
+        "agpkg_runner_ro": true,
+        "mounted_specialist": "agpkg-runner",
+        "mounted_specialist_discovered": true
+      },
+      "opencode_run_returncode": 0,
+      "elapsed_s": 59.42,
+      "steps": 11,
+      "tool_calls_count": 12,
+      "tools_used": [
+        "read",
+        "read",
+        "bash",
+        "read",
+        "edit",
+        "bash",
+        "bash",
+        "bash",
+        "bash",
+        "bash",
+        "write",
+        "bash"
+      ],
+      "tokens": {
+        "input": 11120,
+        "output": 1702,
+        "cache_read": 107904,
+        "cache_write": 0,
+        "total": 120726
+      },
+      "pre_verify_host_edits": 0,
+      "verify_returncode": 0,
+      "verify_passed": true,
+      "apply_check_passed": true,
+      "apply_passed": true,
+      "host_pytest_after_apply": true,
+      "finish_cleanup_passed": true,
+      "unexpected_debris_count": 0,
+      "unexpected_debris": [],
+      "summary_excerpt": "Fixed the bulk-discount boundary bug.\n\n**Changed files:**\n- `src/pricing.py`: changed `if qty > 10:` to `if qty >= 10:` so orders of exactly 10 units receive the 15% discount.\n- `pytest.ini` (added): set `pythonpath = .` so bare `pytest -q` can import `src.pricing`.\n\n**Tests:** `pytest -q` -> 4 passed.\n**Frozen paths:*",
+      "passed": true,
+      "applied_patch_files": [
+        "src/pricing.py",
+        "pytest.ini"
+      ]
+    },
+    "opencode_live_ro_audit": {
+      "test": "opencode_live_ro_security_audit",
+      "harness": "opencode",
+      "package": "trailofbits-skills::auditor",
+      "model": "deepseek/deepseek-flash",
+      "mounted_agent": "agpkg-runner-ro",
+      "ro_permissions_enforced": true,
+      "opencode_run_returncode": 0,
+      "elapsed_s": 24.99,
+      "steps": 3,
+      "tool_calls_count": 4,
+      "tools_used": [
+        "read",
+        "read",
+        "read",
+        "read"
+      ],
+      "tokens": {
+        "input": 9172,
+        "output": 486,
+        "cache_read": 14080,
+        "cache_write": 0,
+        "total": 23738
+      },
+      "tp": 2,
+      "planted_total": 2,
+      "fp": 0,
+      "found_sqli": true,
+      "found_cmdi": true,
+      "host_edits": 0,
+      "ro_snapshot_edits": 0,
+      "finish_cleanup_passed": true,
+      "report_excerpt": "- `app/db.py:7` — SQL Injection: unparameterized `username` interpolation into SQL query.\n- `app/export.py:7-8` — OS Command Injection: unsanitized `out_file`/`report_dir` combined with `shell=True`.",
+      "passed": true,
+      "prepare_mode": "bootloader"
+    },
+    "cursor_cli_and_doctor": {
+      "test": "cursor_real_cli_mcp_and_6harness_doctor",
+      "cursor_version": "2026.10.16-e3cb207",
+      "cursor_auth_status": "not_logged_in",
+      "cursor_live_llm_note": "Local cursor-agent is not logged in (CURSOR_API_KEY unset); verified against real cursor-agent binary (version, status, project-local .cursor/mcp.json parsing via `cursor-agent mcp list`, verbatim restore, and 0 writes to ~/.cursor). Run `cursor-agent login` or export CURSOR_API_KEY to execute live Cursor LLM turns.",
+      "quickstart_files_ok": true,
+      "cursor_mcp_list_returncode": 0,
+      "cursor_mcp_list_parsed_scoped_entry": true,
+      "cursor_mcp_list_parsed_existing_entry": true,
+      "cursor_mcp_list_output_excerpt": "user-existing-echo: not loaded (needs approval)\nagpkg-serena-probe: not loaded (needs approval)",
+      "cursor_mcp_restored_verbatim": true,
+      "doctor_returncode": 0,
+      "doctor_harnesses_reported": [
+        "agy",
+        "claude",
+        "codex",
+        "cursor",
+        "dsh",
+        "opencode"
+      ],
+      "doctor_all_six_present": true,
+      "doctor_opencode_available": true,
+      "doctor_opencode_version": "1.19.6",
+      "doctor_cursor_available": true,
+      "doctor_cursor_version": "2026.10.16-e3cb207",
+      "doctor_cursor_auth_status": "not_logged_in",
+      "passed": true
+    },
+    "isolated_wheel_smoke": {
+      "test": "isolated_wheel_build_and_install_smoke",
+      "wheel_filename": "agpkg-0.1.0-py3-none-any.whl",
+      "sdist_filename": "agpkg-0.1.0.tar.gz",
+      "wheel_size_bytes": 408686,
+      "agpkg_version": "0.1.0",
+      "doctor_returncode": 0,
+      "doctor_harnesses_count": 6,
+      "quickstart_all_returncode": 0,
+      "quickstart_selected_harnesses": [
+        "agy",
+        "claude",
+        "codex",
+        "cursor",
+        "dsh",
+        "opencode"
+      ],
+      "flow_sync_returncode": 0,
+      "flow_sync_built_in_agents_count": 6,
+      "all_6_harness_files_present": true,
+      "passed": true
+    }
+  }
+}

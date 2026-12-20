@@ -31,7 +31,18 @@ from agpkg.adapters.codex import (
     build_codex_exec_command,
     render_codex_multi_agent_config,
 )
+from agpkg.adapters.cursor import (
+    build_cursor_exec_command,
+    merge_cursor_mcp_config,
+    restore_cursor_mcp_config,
+)
 from agpkg.adapters.dsh import build_dsh_headless_command, render_dsh_runner_overlay_yaml
+from agpkg.adapters.opencode import (
+    build_opencode_run_command,
+    merge_opencode_mcp_config,
+    render_opencode_runner_markdown,
+    restore_opencode_mcp_config,
+)
 from agpkg.bootloader import render_boot_md
 from agpkg.env_manager import create_env, env_name_for_recipe, resolve_recipe_env_paths
 from agpkg.errors import AgpkgError, RecipeValidationError
@@ -119,6 +130,14 @@ _BUILTIN_HARNESS_AUTH_VARS: dict[HarnessName, tuple[str, ...]] = {
     "codex": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "DEEPSEEK_API_KEY"),
     "dsh": ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "OPENAI_API_KEY"),
     "agy": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY"),
+    "opencode": (
+        "DEEPSEEK_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+    ),
+    "cursor": ("CURSOR_API_KEY", "CURSOR_API_ENDPOINT"),
 }
 
 _ALL_PROVIDER_AUTH_VARS: frozenset[str] = frozenset(
@@ -133,6 +152,9 @@ _ALL_PROVIDER_AUTH_VARS: frozenset[str] = frozenset(
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_GEMINI_BASE_URL",
+        "OPENROUTER_API_KEY",
+        "CURSOR_API_KEY",
+        "CURSOR_API_ENDPOINT",
     }
 )
 
@@ -451,6 +473,52 @@ def extract_harness_assistant_text(
                         last_assistant = val
         if final_msg or last_assistant:
             return (final_msg or last_assistant), True
+    elif harness == "opencode":
+        oc_msgs: list[str] = []
+        for line in text.splitlines():
+            with contextlib.suppress(json.JSONDecodeError):
+                ev = json.loads(line)
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get("type") == "text":
+                    part = ev.get("part")
+                    raw_val = part.get("text") if isinstance(part, dict) else ev.get("text")
+                    val = str(raw_val or "").strip()
+                    if val:
+                        oc_msgs.append(val)
+        if oc_msgs:
+            return ("\n".join(oc_msgs) if join_codex_messages else oc_msgs[-1]), True
+    elif harness == "cursor":
+        cur_result = ""
+        cur_msgs: list[str] = []
+        for line in text.splitlines():
+            with contextlib.suppress(json.JSONDecodeError):
+                ev = json.loads(line)
+                if not isinstance(ev, dict):
+                    continue
+                ev_type = ev.get("type")
+                if ev_type == "result":
+                    val = str(ev.get("result") or ev.get("text") or "").strip()
+                    if val:
+                        cur_result = val
+                elif ev_type == "assistant":
+                    msg = ev.get("message")
+                    if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                        parts = [
+                            str(item.get("text") or "").strip()
+                            for item in msg["content"]
+                            if isinstance(item, dict) and item.get("type") == "text"
+                        ]
+                        joined = "\n".join(p for p in parts if p)
+                        if joined:
+                            cur_msgs.append(joined)
+                    else:
+                        val = str(ev.get("text") or ev.get("content") or "").strip()
+                        if val:
+                            cur_msgs.append(val)
+        if cur_result or cur_msgs:
+            joined = "\n".join(cur_msgs) if join_codex_messages else cur_msgs[-1]
+            return (cur_result or joined), True
 
     return text, False
 
@@ -558,6 +626,8 @@ _HARNESS_AUTH_URL_VARS: dict[HarnessName, tuple[str, str]] = {
     "codex": ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
     "dsh": ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
     "agy": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
+    "opencode": ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "cursor": ("CURSOR_API_KEY", "CURSOR_API_ENDPOINT"),
 }
 
 
@@ -566,7 +636,13 @@ def _target_auth_and_url_vars(
     custom: ModelProfileSpec,
 ) -> tuple[str, str]:
     """Choose the harness-appropriate `(api_key_target_var, base_url_target_var)` pair."""
-    _ = custom
+    if harness == "opencode":
+        if custom.provider == "deepseek":
+            return ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL")
+        if custom.provider == "anthropic":
+            return ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
+        if custom.provider == "gemini":
+            return ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL")
     return _HARNESS_AUTH_URL_VARS[harness]
 
 
@@ -588,6 +664,8 @@ def _build_harness_invocation(
     bridge_auth_token: str | None = None,
     mcp_config_path: Path | None = None,
     disallow_shell: bool = False,
+    workspace_dir: Path | str | None = None,
+    approve_mcps: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str], dict[str, str]]:
     """Build harness CLI argv, non-secret env overrides, referenced key vars, and key mappings."""
     xdg_root = harness_home / ".xdg"
@@ -734,6 +812,33 @@ def _build_harness_invocation(
             argv.extend(["--mode", "plan", "--output-format", "json"])
         else:
             argv.extend(["--dangerously-skip-permissions", "--output-format", "json"])
+    elif harness == "opencode":
+        env_overrides["HOME"] = str(harness_home)
+        ws_target = str(workspace_dir) if workspace_dir is not None else str(run_dir / "workspace")
+        argv = build_opencode_run_command(
+            prompt=prompt,
+            workspace_dir=ws_target,
+            agent="agpkg-runner-ro" if is_readonly else "agpkg-runner",
+            readonly=is_readonly,
+            model=model,
+            opencode_bin=binary,
+            json_output=True,
+            auto_approve=True,
+            pure=True,
+        )
+    elif harness == "cursor":
+        env_overrides["HOME"] = str(harness_home)
+        ws_target = str(workspace_dir) if workspace_dir is not None else str(run_dir / "workspace")
+        argv = build_cursor_exec_command(
+            prompt=prompt,
+            workspace_dir=ws_target,
+            cursor_bin=binary,
+            readonly=is_readonly,
+            model=model,
+            approve_mcps=approve_mcps,
+            sandbox="enabled" if requested_sandbox == "native" else "disabled",
+            output_format="stream-json",
+        )
     else:
         raise RecipeValidationError(f"Unsupported harness: {harness!r}")
 
@@ -1172,6 +1277,8 @@ def plan_agent_run(
             max_turns=st_max_turns,
             auto_bridge_kind=bridge_kind,
             disallow_shell=st_disallow_shell,
+            workspace_dir=preview_ws,
+            approve_mcps=bool(recipe.mcp),
         )
         if not first_argv:
             first_argv = st_argv
@@ -1807,6 +1914,7 @@ def execute_agent_run(
                 )
                 stage_mcp_servers = run_mcp_servers if stage_allows_mcp else {}
 
+                stage_mcp_restore: tuple[str, dict[str, Any]] | None = None
                 if selected_harness == "codex":
                     codex_cfg_path = harness_home / ".codex" / "config.toml"
                     stage_codex_cfg = (
@@ -1850,6 +1958,38 @@ def execute_agent_run(
                     elif agy_mcp_path.exists():
                         with contextlib.suppress(OSError):
                             agy_mcp_path.unlink()
+                elif selected_harness == "opencode":
+                    oc_agents_dir = harness_home / ".xdg" / "config" / "opencode" / "agents"
+                    atomic_write_private_text(
+                        oc_agents_dir / "agpkg-runner.md",
+                        render_opencode_runner_markdown(
+                            resolved_profile,
+                            agpkg_home=resolved_home,
+                            readonly=False,
+                        ),
+                    )
+                    atomic_write_private_text(
+                        oc_agents_dir / "agpkg-runner-ro.md",
+                        render_opencode_runner_markdown(
+                            resolved_profile,
+                            agpkg_home=resolved_home,
+                            readonly=True,
+                        ),
+                    )
+                    if stage_allows_mcp and stage_mcp_servers:
+                        _, oc_manifest, _ = merge_opencode_mcp_config(
+                            Path(state.workspace_dir),
+                            run_dir,
+                            stage_mcp_servers,
+                        )
+                        stage_mcp_restore = ("opencode", oc_manifest)
+                elif selected_harness == "cursor" and stage_allows_mcp and stage_mcp_servers:
+                    _, cur_manifest, _ = merge_cursor_mcp_config(
+                        Path(state.workspace_dir),
+                        run_dir,
+                        stage_mcp_servers,
+                    )
+                    stage_mcp_restore = ("cursor", cur_manifest)
 
                 handoff_block = "\n\n".join(prior_handoffs[-2:])
                 prompt = _build_orchestrator_prompt(
@@ -1889,6 +2029,8 @@ def execute_agent_run(
                         else None
                     ),
                     disallow_shell=st_disallow_shell,
+                    workspace_dir=state.workspace_dir,
+                    approve_mcps=bool(stage_allows_mcp and stage_mcp_servers),
                 )
                 child_env, extra_secrets = _build_isolated_child_env(
                     harness=selected_harness,
@@ -1937,6 +2079,13 @@ def execute_agent_run(
                     raise AgpkgError(
                         f"Failed to launch harness binary {plan['harness_binary']!r}: {exc}"
                     ) from exc
+                finally:
+                    if stage_mcp_restore is not None:
+                        restore_kind, restore_manifest = stage_mcp_restore
+                        if restore_kind == "opencode":
+                            restore_opencode_mcp_config(restore_manifest)
+                        elif restore_kind == "cursor":
+                            restore_cursor_mcp_config(restore_manifest)
 
                 st_dur = round(time.monotonic() - t_stage, 3)
                 harness_rc = st_rc

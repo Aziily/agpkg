@@ -60,6 +60,22 @@ _HARNESS_DISPATCH_HINTS: dict[HarnessName, dict[str, str]] = {
         ),
         "run_flag": "--harness dsh",
     },
+    "opencode": {
+        "label": "OpenCode",
+        "delegate": (
+            "Delegate via isolated `agpkg run <coord> --target . --harness opencode` "
+            "keeping `~/.config/opencode` untouched."
+        ),
+        "run_flag": "--harness opencode",
+    },
+    "cursor": {
+        "label": "Cursor Agent",
+        "delegate": (
+            "Delegate via isolated `agpkg run <coord> --target . --harness cursor` "
+            "keeping `~/.cursor` untouched."
+        ),
+        "run_flag": "--harness cursor",
+    },
 }
 
 

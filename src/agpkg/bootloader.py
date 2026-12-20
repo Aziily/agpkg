@@ -309,7 +309,7 @@ def init_harness(
     generated: dict[str, list[str]] = {}
 
     for harness in harnesses:
-        if harness not in ("claude", "agy", "codex", "dsh"):
+        if harness not in ("claude", "agy", "codex", "dsh", "opencode", "cursor"):
             raise RecipeValidationError(f"Unsupported harness: {harness!r}")
 
         harness_files: list[Path] = []
@@ -360,10 +360,28 @@ def init_harness(
                 bootloader=bootloader,
                 agpkg_home=agpkg_home,
             )
-        else:
+        elif harness == "dsh":
             from agpkg.adapters.dsh import render_dsh_bootloader_files
 
             harness_files = render_dsh_bootloader_files(
+                root,
+                model_profile=model_profile,
+                bootloader=bootloader,
+                agpkg_home=agpkg_home,
+            )
+        elif harness == "opencode":
+            from agpkg.adapters.opencode import render_opencode_bootloader_files
+
+            harness_files = render_opencode_bootloader_files(
+                root,
+                model_profile=model_profile,
+                bootloader=bootloader,
+                agpkg_home=agpkg_home,
+            )
+        else:
+            from agpkg.adapters.cursor import render_cursor_bootloader_files
+
+            harness_files = render_cursor_bootloader_files(
                 root,
                 model_profile=model_profile,
                 bootloader=bootloader,
