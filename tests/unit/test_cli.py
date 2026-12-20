@@ -181,10 +181,12 @@ def test_quickstart_and_init_all_four_harnesses_cli(tmp_path: Path) -> None:
     r_qs = runner.invoke(app, ["quickstart", "--target", str(proj), "--harness", "all", "--json"])
     assert r_qs.exit_code == 0, r_qs.output
     qs = json.loads(r_qs.output)
-    assert qs["selected_harnesses"] == ["claude", "agy", "codex", "dsh"]
+    assert qs["selected_harnesses"] == ["claude", "agy", "codex", "dsh", "opencode", "cursor"]
     assert (proj / ".claude" / "agents" / "agpkg-runner-ro.md").is_file()
     assert (proj / ".agents" / "agents" / "agpkg-runner-ro" / "agent.md").is_file()
     assert (proj / ".codex" / "agents" / "agpkg-runner-ro.toml").is_file()
+    assert (proj / ".opencode" / "agents" / "agpkg-runner-ro.md").is_file()
+    assert (proj / ".cursor" / "agents" / "agpkg-runner-ro.md").is_file()
     assert "preset-agpkg-runner-ro" in (proj / ".dsh" / "agpkg-runner.yml").read_text(
         encoding="utf-8"
     )
@@ -195,7 +197,7 @@ def test_quickstart_and_init_all_four_harnesses_cli(tmp_path: Path) -> None:
     )
     assert r_home.exit_code == 2 and json.loads(r_home.output)["ok"] is False
 
-    # init --no-bootloader omits runners across all 4 harnesses
+    # init --no-bootloader omits runners across all 6 harnesses
     proj2 = tmp_path / "init-nb"
     proj2.mkdir()
     assert (
@@ -207,6 +209,8 @@ def test_quickstart_and_init_all_four_harnesses_cli(tmp_path: Path) -> None:
     assert not (proj2 / ".claude" / "agents" / "agpkg-runner-ro.md").exists()
     assert not (proj2 / ".codex" / "agents" / "agpkg-runner-ro.toml").exists()
     assert not (proj2 / ".dsh" / "agpkg-runner.yml").exists()
+    assert not (proj2 / ".opencode" / "agents" / "agpkg-runner-ro.md").exists()
+    assert not (proj2 / ".cursor" / "agents" / "agpkg-runner-ro.md").exists()
 
 
 def test_roles_prepare_max_turns_mount_and_finish_mcp_restore_cli(tmp_path: Path) -> None:

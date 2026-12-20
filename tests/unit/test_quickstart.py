@@ -82,7 +82,7 @@ def test_run_quickstart_all_four_harnesses_and_home_guard(tmp_path: Path) -> Non
     agpkg_home = tmp_path / "agpkg-home"
     res = run_quickstart(
         target,
-        harnesses=["claude", "agy", "codex", "dsh"],
+        harnesses=list(ALL_HARNESSES),
         model_profile="default",
         bootloader=True,
         agpkg_home=agpkg_home,
@@ -90,7 +90,7 @@ def test_run_quickstart_all_four_harnesses_and_home_guard(tmp_path: Path) -> Non
     assert json.dumps(res) and res["ok"] is True
     assert Path(res["target_root"]) == target.resolve()
     assert Path(res["agpkg_home"]) == agpkg_home.resolve()
-    assert res["selected_harnesses"] == ["claude", "agy", "codex", "dsh"]
+    assert res["selected_harnesses"] == list(ALL_HARNESSES)
     assert res["available_recipes_count"] >= 11
     assert "optimize::local::researchboost::asm-opt" in res["available_recipes"]
     assert "verify::local::deep-code-review::main" in res["available_recipes"]
@@ -106,13 +106,19 @@ def test_run_quickstart_all_four_harnesses_and_home_guard(tmp_path: Path) -> Non
         ".codex/agents/agpkg-runner.toml",
         ".codex/agents/agpkg-runner-ro.toml",
         ".dsh/skills/agpkg/SKILL.md",
+        ".opencode/skills/agpkg/SKILL.md",
+        ".opencode/agents/agpkg-runner.md",
+        ".opencode/agents/agpkg-runner-ro.md",
+        ".cursor/rules/agpkg.mdc",
+        ".cursor/agents/agpkg-runner.md",
+        ".cursor/agents/agpkg-runner-ro.md",
     ):
         assert (target / rel).is_file(), f"missing {rel}"
     assert "preset-agpkg-runner-ro" in (target / ".dsh" / "agpkg-runner.yml").read_text("utf-8")
 
     recheck = detect_installed_harnesses(workspace_root=target)
     assert all(recheck[h]["bootloader_installed"] is True for h in ALL_HARNESSES)
-    assert set(res["one_prompt_templates"].keys()) == {"universal", "claude", "agy", "codex", "dsh"}
+    assert set(res["one_prompt_templates"].keys()) == {"universal", *ALL_HARNESSES}
 
 
 def test_run_quickstart_auto_detection_fallback(
