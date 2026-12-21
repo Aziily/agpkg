@@ -31,11 +31,6 @@ from agpkg.adapters.codex import (
     build_codex_exec_command,
     render_codex_multi_agent_config,
 )
-from agpkg.adapters.cursor import (
-    build_cursor_exec_command,
-    merge_cursor_mcp_config,
-    restore_cursor_mcp_config,
-)
 from agpkg.adapters.dsh import build_dsh_headless_command, render_dsh_runner_overlay_yaml
 from agpkg.adapters.opencode import (
     build_opencode_run_command,
@@ -137,7 +132,6 @@ _BUILTIN_HARNESS_AUTH_VARS: dict[HarnessName, tuple[str, ...]] = {
         "GEMINI_API_KEY",
         "OPENROUTER_API_KEY",
     ),
-    "cursor": ("CURSOR_API_KEY", "CURSOR_API_ENDPOINT"),
 }
 
 _ALL_PROVIDER_AUTH_VARS: frozenset[str] = frozenset(
@@ -153,8 +147,6 @@ _ALL_PROVIDER_AUTH_VARS: frozenset[str] = frozenset(
         "GOOGLE_API_KEY",
         "GOOGLE_GEMINI_BASE_URL",
         "OPENROUTER_API_KEY",
-        "CURSOR_API_KEY",
-        "CURSOR_API_ENDPOINT",
     }
 )
 
@@ -488,37 +480,6 @@ def extract_harness_assistant_text(
                         oc_msgs.append(val)
         if oc_msgs:
             return ("\n".join(oc_msgs) if join_codex_messages else oc_msgs[-1]), True
-    elif harness == "cursor":
-        cur_result = ""
-        cur_msgs: list[str] = []
-        for line in text.splitlines():
-            with contextlib.suppress(json.JSONDecodeError):
-                ev = json.loads(line)
-                if not isinstance(ev, dict):
-                    continue
-                ev_type = ev.get("type")
-                if ev_type == "result":
-                    val = str(ev.get("result") or ev.get("text") or "").strip()
-                    if val:
-                        cur_result = val
-                elif ev_type == "assistant":
-                    msg = ev.get("message")
-                    if isinstance(msg, dict) and isinstance(msg.get("content"), list):
-                        parts = [
-                            str(item.get("text") or "").strip()
-                            for item in msg["content"]
-                            if isinstance(item, dict) and item.get("type") == "text"
-                        ]
-                        joined = "\n".join(p for p in parts if p)
-                        if joined:
-                            cur_msgs.append(joined)
-                    else:
-                        val = str(ev.get("text") or ev.get("content") or "").strip()
-                        if val:
-                            cur_msgs.append(val)
-        if cur_result or cur_msgs:
-            joined = "\n".join(cur_msgs) if join_codex_messages else cur_msgs[-1]
-            return (cur_result or joined), True
 
     return text, False
 
@@ -627,7 +588,6 @@ _HARNESS_AUTH_URL_VARS: dict[HarnessName, tuple[str, str]] = {
     "dsh": ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
     "agy": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     "opencode": ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
-    "cursor": ("CURSOR_API_KEY", "CURSOR_API_ENDPOINT"),
 }
 
 
@@ -825,19 +785,6 @@ def _build_harness_invocation(
             json_output=True,
             auto_approve=True,
             pure=True,
-        )
-    elif harness == "cursor":
-        env_overrides["HOME"] = str(harness_home)
-        ws_target = str(workspace_dir) if workspace_dir is not None else str(run_dir / "workspace")
-        argv = build_cursor_exec_command(
-            prompt=prompt,
-            workspace_dir=ws_target,
-            cursor_bin=binary,
-            readonly=is_readonly,
-            model=model,
-            approve_mcps=approve_mcps,
-            sandbox="enabled" if requested_sandbox == "native" else "disabled",
-            output_format="stream-json",
         )
     else:
         raise RecipeValidationError(f"Unsupported harness: {harness!r}")
@@ -1983,13 +1930,6 @@ def execute_agent_run(
                             stage_mcp_servers,
                         )
                         stage_mcp_restore = ("opencode", oc_manifest)
-                elif selected_harness == "cursor" and stage_allows_mcp and stage_mcp_servers:
-                    _, cur_manifest, _ = merge_cursor_mcp_config(
-                        Path(state.workspace_dir),
-                        run_dir,
-                        stage_mcp_servers,
-                    )
-                    stage_mcp_restore = ("cursor", cur_manifest)
 
                 handoff_block = "\n\n".join(prior_handoffs[-2:])
                 prompt = _build_orchestrator_prompt(
@@ -2084,8 +2024,6 @@ def execute_agent_run(
                         restore_kind, restore_manifest = stage_mcp_restore
                         if restore_kind == "opencode":
                             restore_opencode_mcp_config(restore_manifest)
-                        elif restore_kind == "cursor":
-                            restore_cursor_mcp_config(restore_manifest)
 
                 st_dur = round(time.monotonic() - t_stage, 3)
                 harness_rc = st_rc

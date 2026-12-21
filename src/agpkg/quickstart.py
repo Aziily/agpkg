@@ -14,7 +14,7 @@ from agpkg.paths import get_agpkg_home, get_flow_workspace_dir
 if TYPE_CHECKING:
     from agpkg.schema import HarnessName
 
-ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode", "cursor")
+ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode")
 
 _HARNESS_PROBES: dict[HarnessName, dict[str, Any]] = {
     "claude": {
@@ -59,17 +59,6 @@ _HARNESS_PROBES: dict[HarnessName, dict[str, Any]] = {
         ),
         "bootloader_marker": ".opencode/agents/agpkg-runner.md",
     },
-    "cursor": {
-        "env_override": "AGPKG_CURSOR_BIN",
-        "path_bins": ("cursor-agent", "agent", "cursor-agent-local"),
-        "rel_bins": (
-            "bin/cursor-agent-local",
-            ".harness/cursor/cursor-agent",
-            ".local/bin/cursor-agent",
-            ".local/bin/agent",
-        ),
-        "bootloader_marker": ".cursor/agents/agpkg-runner.md",
-    },
 }
 
 
@@ -101,7 +90,7 @@ def _probe_single_harness(
         if found_binary is None and _is_executable_file(candidate):
             found_binary = str(candidate.resolve())
 
-    # 0. Explicit env override (e.g., AGPKG_OPENCODE_BIN / AGPKG_CURSOR_BIN)
+    # 0. Explicit env override (e.g., AGPKG_OPENCODE_BIN)
     env_var = spec.get("env_override")
     if env_var:
         env_val = os.environ.get(str(env_var), "").strip()
@@ -265,18 +254,6 @@ def build_one_prompt_templates(
             f"--agent agpkg-runner-ro|agpkg-runner --format json --auto --pure` (`agpkg-runner-ro` "
             f"for `readonly: true` roles, `agpkg-runner` for writable roles) passing ONLY "
             f"`boot_doc_path`, optional `agpkg freeze`, then `agpkg verify <run_id> --json` and "
-            f"`agpkg finish <run_id> --cleanup --json`."
-        ),
-        "cursor": (
-            f"Initialize `agpkg` project-locally in `{target_str}` (never touch `~/.cursor`): "
-            f"run `agpkg init --target {target_str} --harness cursor --bootloader --json`, list "
-            f"workflows (`agpkg registry --json`), and read `agpkg playbook <workflow>` (e.g. "
-            f"`{role_example}` or `{derivative_example}`). Autonomously orchestrate roles via "
-            f"`agpkg prepare <ref> --target {target_str} --harness cursor [--run-id <run_id>] "
-            f"--json` and `cursor-agent -p --output-format stream-json --workspace <ws> --trust "
-            f"--sandbox enabled` (`agpkg-runner-ro` / `--mode plan` for `readonly: true` roles, "
-            f"`agpkg-runner` / `--force` for writable roles) passing ONLY `boot_doc_path`, "
-            f"optional `agpkg freeze`, then `agpkg verify <run_id> --json` and "
             f"`agpkg finish <run_id> --cleanup --json`."
         ),
     }

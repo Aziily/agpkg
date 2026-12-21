@@ -1,4 +1,4 @@
-"""Comprehensive unit & contract tests for OpenCodeAdapter and CursorAdapter."""
+"""Comprehensive unit & contract tests for OpenCodeAdapter."""
 
 from __future__ import annotations
 
@@ -12,26 +12,17 @@ import pytest
 from typer.testing import CliRunner
 
 from agpkg.adapters import (
-    CursorAdapter,
     OpenCodeAdapter,
-    build_cursor_exec_command,
     build_opencode_run_command,
-    discover_cursor_bin,
     discover_opencode_bin,
     get_adapter,
     map_opencode_permissions,
-    merge_cursor_mcp_config,
     merge_opencode_mcp_config,
-    probe_cursor_status,
-    render_cursor_bootloader_files,
     render_opencode_bootloader_files,
-    resolve_cursor_model,
     resolve_model,
     resolve_opencode_model,
-    restore_cursor_mcp_config,
     restore_mcp_config,
     restore_opencode_mcp_config,
-    scoped_cursor_mcp_config,
     scoped_opencode_mcp_config,
 )
 from agpkg.adapters.codex import render_codex_bootloader_files
@@ -110,19 +101,13 @@ def _make_sample_recipe(recipe_dir: Path, *, with_mcp: bool = True) -> Recipe:
     )
 
 
-def test_adapter_factory_and_model_resolution(tmp_path: Path) -> None:
+def test_opencode_adapter_factory_and_model_resolution(tmp_path: Path) -> None:
     oc = get_adapter("opencode")
-    cur = get_adapter("cursor")
     assert isinstance(oc, OpenCodeAdapter) and oc.name == "opencode" and oc.harness == "opencode"
-    assert isinstance(cur, CursorAdapter) and cur.name == "cursor" and cur.harness == "cursor"
 
     assert resolve_model("fast", "opencode", "deepseek-test") == "deepseek/deepseek-flash"
     assert resolve_model("strong", "opencode", "deepseek-test") == "deepseek/deepseek-v4-pro"
     assert resolve_opencode_model("balanced", "default") == "anthropic/claude-sonnet-4-5"
-
-    assert resolve_model("fast", "cursor", "default") == "auto"
-    assert resolve_model("balanced", "cursor", "default") == "sonnet-4"
-    assert resolve_cursor_model("strong", "deepseek-test") == "deepseek-v4-pro"
 
     agpkg_home = tmp_path / "agpkg-home"
     add_profile(
@@ -138,56 +123,22 @@ def test_adapter_factory_and_model_resolution(tmp_path: Path) -> None:
     assert (
         resolve_opencode_model("fast", "my-ds", agpkg_home=agpkg_home) == "deepseek/deepseek-flash"
     )
-    assert resolve_cursor_model("strong", "my-ds", agpkg_home=agpkg_home) == "deepseek-v4-pro"
 
     with pytest.raises(RecipeValidationError, match="Unknown model_profile"):
         resolve_opencode_model("fast", "does-not-exist", agpkg_home=agpkg_home)
-    with pytest.raises(RecipeValidationError, match="Unknown model_profile"):
-        resolve_cursor_model("fast", "does-not-exist", agpkg_home=agpkg_home)
 
 
-def test_binary_discovery_env_overrides_and_cursor_status_probe(
+def test_opencode_binary_discovery_env_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_oc = _make_fake_exe(
         tmp_path / "bins" / "my-opencode",
         "#!/usr/bin/env bash\necho 1.19.6\n",
     )
-    fake_cur = _make_fake_exe(
-        tmp_path / "bins" / "my-cursor-agent",
-        "#!/usr/bin/env bash\n"
-        'if [ "$1" = "--version" ]; then\n'
-        '  echo "Tip: You can start the Cursor CLI with agent"\n'
-        '  echo "2026.10.16-e3cb207"\n'
-        'elif [ "$1" = "status" ]; then\n'
-        '  echo "Not logged in"\n'
-        "fi\n",
-    )
-
     monkeypatch.setenv("AGPKG_OPENCODE_BIN", str(fake_oc))
-    monkeypatch.setenv("AGPKG_CURSOR_BIN", str(fake_cur))
-    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
 
     assert discover_opencode_bin() == str(fake_oc.resolve())
     assert OpenCodeAdapter.discover_binary() == str(fake_oc.resolve())
-    assert discover_cursor_bin() == str(fake_cur.resolve())
-    assert CursorAdapter.discover_binary() == str(fake_cur.resolve())
-
-    st = probe_cursor_status(binary=str(fake_cur))
-    assert st["available"] is True
-    assert st["version"] == "2026.10.16-e3cb207"
-    assert st["authenticated"] is False
-    assert st["auth_status"] == "not_logged_in"
-
-    monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-token")
-    st_env = probe_cursor_status(binary=str(fake_cur))
-    assert st_env["authenticated"] is True
-    assert st_env["auth_status"] == "api_key_env"
-
-    monkeypatch.delenv("AGPKG_CURSOR_BIN", raising=False)
-    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
-    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "empty-home")
-    assert probe_cursor_status(binary=None)["auth_status"] == "binary_not_found"
 
 
 def test_opencode_permissions_and_build_command(tmp_path: Path) -> None:
@@ -240,48 +191,6 @@ def test_opencode_permissions_and_build_command(tmp_path: Path) -> None:
     assert "-m" not in cmd_ro
 
 
-def test_cursor_build_command(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    cmd_ro = CursorAdapter.build_command(
-        prompt="Audit code",
-        workspace_dir=ws,
-        cursor_bin="/usr/local/bin/cursor-agent",
-        readonly=True,
-        model="sonnet-4",
-        approve_mcps=False,
-    )
-    assert cmd_ro == [
-        "/usr/local/bin/cursor-agent",
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--workspace",
-        str(ws),
-        "--trust",
-        "--sandbox",
-        "enabled",
-        "--mode",
-        "plan",
-        "--model",
-        "sonnet-4",
-        "Audit code",
-    ]
-    assert "--force" not in cmd_ro
-    assert "--approve-mcps" not in cmd_ro
-
-    cmd_rw = build_cursor_exec_command(
-        prompt="Apply patch",
-        workspace_dir=ws,
-        cursor_bin="/usr/local/bin/cursor-agent",
-        readonly=False,
-        approve_mcps=True,
-        model="opus-4",
-    )
-    assert "--force" in cmd_rw
-    assert "--mode" not in cmd_rw
-    assert "--approve-mcps" in cmd_rw
-
-
 def test_opencode_bootloader_coexistence_and_non_destructive_config(tmp_path: Path) -> None:
     proj = tmp_path / "repo"
     proj.mkdir()
@@ -311,43 +220,24 @@ def test_opencode_bootloader_coexistence_and_non_destructive_config(tmp_path: Pa
     assert oc_doc["theme"] == "light"
     assert oc_doc["instructions"] == ["CUSTOM.md", "AGENTS.md"]
 
+    proj2 = tmp_path / "repo-no-boot"
+    proj2.mkdir()
+    written2 = init_harness(proj2, ["opencode"], bootloader=False)
+    assert not (proj2 / ".opencode" / "agents" / "agpkg-runner.md").exists()
+    assert (proj2 / ".opencode" / "skills" / "agpkg" / "SKILL.md").is_file()
+    assert set(written2.keys()) == {"opencode"}
+
     with pytest.raises(RecipeValidationError, match=r"\$HOME"):
         render_opencode_bootloader_files(Path.home())
 
 
-def test_cursor_bootloader_project_local_and_home_guard(tmp_path: Path) -> None:
-    proj = tmp_path / "repo"
-    proj.mkdir()
-
-    written = render_cursor_bootloader_files(proj, bootloader=True)
-    assert len(written) == 3
-    assert (proj / ".cursor" / "rules" / "agpkg.mdc").is_file()
-    assert (proj / ".cursor" / "agents" / "agpkg-runner.md").is_file()
-    assert (proj / ".cursor" / "agents" / "agpkg-runner-ro.md").is_file()
-
-    ro_text = (proj / ".cursor" / "agents" / "agpkg-runner-ro.md").read_text(encoding="utf-8")
-    assert "readonly: true" in ro_text
-
-    proj2 = tmp_path / "repo-no-boot"
-    proj2.mkdir()
-    written2 = init_harness(proj2, ["cursor", "opencode"], bootloader=False)
-    assert not (proj2 / ".cursor" / "agents" / "agpkg-runner.md").exists()
-    assert not (proj2 / ".opencode" / "agents" / "agpkg-runner.md").exists()
-    assert (proj2 / ".cursor" / "rules" / "agpkg.mdc").is_file()
-    assert (proj2 / ".opencode" / "skills" / "agpkg" / "SKILL.md").is_file()
-    assert set(written2.keys()) == {"cursor", "opencode"}
-
-    with pytest.raises(RecipeValidationError, match=r"\$HOME"):
-        render_cursor_bootloader_files(Path.home())
-
-
-def test_mcp_0600_backup_and_verbatim_restore_opencode_and_cursor(tmp_path: Path) -> None:
+def test_opencode_mcp_0600_backup_and_verbatim_restore(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
     run_dir = tmp_path / "run"
     proj.mkdir()
     run_dir.mkdir()
 
-    # 1. OpenCode pre-existing config: 0600 manifest + verbatim restore even on exception
+    # 1. Pre-existing opencode.json: 0600 manifest + verbatim restore even on exception
     orig_oc = (
         '{\n  "theme": "solarized",\n  "mcp": {\n'
         '    "keep_me": {"type": "local", "command": ["echo", "ok"]}\n  }\n}\n'
@@ -374,7 +264,7 @@ def test_mcp_0600_backup_and_verbatim_restore_opencode_and_cursor(tmp_path: Path
 
     assert oc_cfg.read_text(encoding="utf-8") == orig_oc
 
-    # 2. OpenCode newly created config: removed on restore via unified restore_mcp_config
+    # 2. Newly created config: removed on restore via unified restore_mcp_config
     proj_new = tmp_path / "proj-new"
     run_dir2 = tmp_path / "run2"
     proj_new.mkdir()
@@ -386,38 +276,7 @@ def test_mcp_0600_backup_and_verbatim_restore_opencode_and_cursor(tmp_path: Path
     assert restore_mcp_config(oc_manifest2) is True
     assert not oc_path2.exists()
 
-    # 3. Cursor pre-existing .cursor/mcp.json: 0600 backup + verbatim restore
-    cur_dir = proj / ".cursor"
-    cur_dir.mkdir()
-    orig_cur = (
-        '{\n  "mcpServers": {\n    "user-srv": {"command": "node", "args": ["srv.js"]}\n  }\n}\n'
-    )
-    cur_cfg = cur_dir / "mcp.json"
-    cur_cfg.write_text(orig_cur, encoding="utf-8")
-
-    with scoped_cursor_mcp_config(
-        proj,
-        run_dir,
-        {"agpkg-srv": {"command": "python3", "args": ["-m", "agpkg_mcp"]}},
-    ) as cpath:
-        merged_c = json.loads(cpath.read_text(encoding="utf-8"))
-        assert "user-srv" in merged_c["mcpServers"]
-        assert "agpkg-srv" in merged_c["mcpServers"]
-        c_manifest = run_dir / "cursor_mcp_restore.json"
-        assert stat.S_IMODE(c_manifest.stat().st_mode) == 0o600
-
-    assert cur_cfg.read_text(encoding="utf-8") == orig_cur
-
-    # 4. Cursor newly created .cursor/mcp.json: file and newly created .cursor dir cleaned up
-    cur_path2, cur_manifest2, c_created2 = merge_cursor_mcp_config(
-        proj_new, run_dir2, {"agpkg-srv": {"command": "echo", "args": ["ok"]}}
-    )
-    assert c_created2 is True and cur_path2.is_file()
-    assert restore_mcp_config(cur_manifest2) is True
-    assert not cur_path2.exists()
-    assert not (proj_new / ".cursor").exists()
-
-    # 5. Symlink rejection
+    # 3. Symlink rejection
     sym_proj = tmp_path / "sym-proj"
     sym_proj.mkdir()
     outside = tmp_path / "outside.json"
@@ -426,19 +285,12 @@ def test_mcp_0600_backup_and_verbatim_restore_opencode_and_cursor(tmp_path: Path
     with pytest.raises(RecipeValidationError, match="symlink"):
         merge_opencode_mcp_config(sym_proj, run_dir, {"s": {"command": "echo", "args": []}})
 
-    (sym_proj / ".cursor").mkdir()
-    (sym_proj / ".cursor" / "mcp.json").symlink_to(outside)
-    with pytest.raises(RecipeValidationError, match="symlink"):
-        merge_cursor_mcp_config(sym_proj, run_dir, {"s": {"command": "echo", "args": []}})
 
-
-def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode_and_cursor(
-    tmp_path: Path,
-) -> None:
+def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode(tmp_path: Path) -> None:
     run_state, target, recipe_dir, _run_dir = _make_run_state(
         tmp_path,
-        run_id="run-oc-cur",
-        harness=["opencode", "cursor"],
+        run_id="run-oc",
+        harness=["opencode"],
         model_profile="deepseek-test",
     )
     recipe = _make_sample_recipe(recipe_dir, with_mcp=True)
@@ -450,16 +302,7 @@ def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode_and_cursor(
     assert restore_opencode_mcp_config(oc_art.mcp_restore_manifests[str(target / "opencode.json")])
     assert not (target / "opencode.json").exists()
 
-    cur_art = CursorAdapter().mount(recipe, run_state, target, recipe_dir)
-    assert set(cur_art.agent_names) == {"agpkg-demo-agent-auditor", "agpkg-demo-agent-worker"}
-    assert (target / ".cursor" / "agents" / "agpkg-demo-agent-worker.md").is_file()
-    assert (target / ".cursor" / "mcp.json").is_file()
-    assert restore_cursor_mcp_config(
-        cur_art.mcp_restore_manifests[str(target / ".cursor" / "mcp.json")]
-    )
-    assert not (target / ".cursor" / "mcp.json").exists()
-
-    # Assistant text extraction for OpenCode JSON events & Cursor stream-json events
+    # Assistant text extraction for OpenCode JSON events
     oc_stdout = "\n".join(
         [
             json.dumps({"type": "step_start", "part": {"type": "step-start"}}),
@@ -470,21 +313,7 @@ def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode_and_cursor(
     text_oc, from_env_oc = extract_harness_assistant_text("opencode", oc_stdout)
     assert from_env_oc is True and text_oc == "Fixed bug in calc.py"
 
-    cur_stdout = "\n".join(
-        [
-            json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {"content": [{"type": "text", "text": "Plan ready"}]},
-                }
-            ),
-            json.dumps({"type": "result", "result": "Audit complete: 2 findings"}),
-        ]
-    )
-    text_cur, from_env_cur = extract_harness_assistant_text("cursor", cur_stdout)
-    assert from_env_cur is True and text_cur == "Audit complete: 2 findings"
-
-    # Orchestrator dry-run planning for opencode and cursor
+    # Orchestrator dry-run planning for opencode
     plan_oc = plan_agent_run(
         "agentless::repairer",
         target_root=target,
@@ -496,38 +325,26 @@ def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode_and_cursor(
     assert "--agent" in plan_oc["command"] and "agpkg-runner" in plan_oc["command"]
     assert plan_oc["resolved_model"] == "deepseek/deepseek-flash"
 
-    plan_cur = plan_agent_run(
-        "trailofbits-skills::auditor",
-        target_root=target,
-        harness="cursor",
-        model_profile="default",
-        agpkg_home=tmp_path / "agpkg-home",
-    )
-    assert plan_cur["harness"] == "cursor"
-    assert "--mode" in plan_cur["command"] and "plan" in plan_cur["command"]
-    assert "--sandbox" in plan_cur["command"] and "enabled" in plan_cur["command"]
-
-    # Flow compiler supports opencode & cursor
+    # Flow compiler supports opencode
     flow = FlowDocument(
         name="demo-flow",
         steps=[AgentStep(id="audit", ref=parse_flow_ref("[agent] trailofbits-skills@auditor"))],
     )
-    for h in ("opencode", "cursor"):
-        compiled = compile_flow_for_harness(flow, harness=h)
-        assert f"--harness {h}" in compiled[h]
+    compiled = compile_flow_for_harness(flow, harness="opencode")
+    assert "--harness opencode" in compiled["opencode"]
 
-    # Quickstart & templates cover all 6 harnesses
-    assert set(ALL_HARNESSES) == {"claude", "agy", "codex", "dsh", "opencode", "cursor"}
-    tpls = build_one_prompt_templates(target, harnesses=["opencode", "cursor"])
-    assert "opencode" in tpls and "cursor" in tpls
+    # Quickstart & templates cover all 5 harnesses
+    assert set(ALL_HARNESSES) == {"claude", "agy", "codex", "dsh", "opencode"}
+    tpls = build_one_prompt_templates(target, harnesses=["opencode"])
+    assert "opencode" in tpls
     qs = run_quickstart(
-        tmp_path / "qs-6",
-        harnesses=["opencode", "cursor"],
+        tmp_path / "qs-5",
+        harnesses=["opencode"],
         agpkg_home=tmp_path / "agpkg-home",
     )
-    assert qs["ok"] is True and qs["selected_harnesses"] == ["opencode", "cursor"]
+    assert qs["ok"] is True and qs["selected_harnesses"] == ["opencode"]
 
-    # CLI prepare --harness opencode|cursor works cleanly (offline local recipe)
+    # CLI prepare --harness opencode works cleanly (offline local recipe)
     git_repo = tmp_path / "git-target"
     git_repo.mkdir()
     (git_repo / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -545,7 +362,7 @@ def test_mount_orchestrator_handoff_and_flow_compiler_for_opencode_and_cursor(
             "--target",
             str(git_repo),
             "--harness",
-            "opencode,cursor",
+            "opencode",
             "--json",
         ],
         env=env,

@@ -27,7 +27,7 @@ from agpkg.paths import (
 )
 from agpkg.redaction import redact_secrets
 
-HarnessName = Literal["claude", "agy", "codex", "dsh", "opencode", "cursor"]
+HarnessName = Literal["claude", "agy", "codex", "dsh", "opencode"]
 ProviderKind = Literal[
     "anthropic",
     "openai",
@@ -36,7 +36,7 @@ ProviderKind = Literal[
     "openai-compatible",
     "ollama",
 ]
-ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode", "cursor")
+ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode")
 VALID_SANDBOX_MODES: frozenset[str] = frozenset({"native", "none"})
 
 
@@ -96,7 +96,6 @@ project_status = _lazy_callable("agpkg.project", "project_status")
 render_env_activate_script = _lazy_callable("agpkg.project", "render_env_activate_script")
 render_env_deactivate_script = _lazy_callable("agpkg.project", "render_env_deactivate_script")
 sync_project = _lazy_callable("agpkg.project", "sync_project")
-probe_cursor_status = _lazy_callable("agpkg.adapters.cursor", "probe_cursor_status")
 probe_opencode_version = _lazy_callable("agpkg.adapters.opencode", "probe_opencode_version")
 detect_installed_harnesses = _lazy_callable("agpkg.quickstart", "detect_installed_harnesses")
 run_quickstart = _lazy_callable("agpkg.quickstart", "run_quickstart")
@@ -276,12 +275,7 @@ def doctor(
             "available": harness_probes[h]["available"],
             "path": harness_probes[h]["binary"],
         }
-        if h == "cursor":
-            cursor_info = probe_cursor_status(binary=harness_probes["cursor"]["binary"])
-            entry["version"] = cursor_info["version"]
-            entry["authenticated"] = cursor_info["authenticated"]
-            entry["auth_status"] = cursor_info["auth_status"]
-        elif h == "opencode":
+        if h == "opencode":
             entry["version"] = (
                 probe_opencode_version(binary=harness_probes["opencode"]["binary"])
                 if harness_probes["opencode"]["available"]
@@ -311,7 +305,6 @@ def doctor(
             ).exists(),
             "host_dot_codex_exists": (home / ".codex").exists(),
             "host_dot_dsh_exists": (home / ".dsh").exists(),
-            "host_dot_cursor_exists": (home / ".cursor").exists(),
             "host_opencode_config_exists": (home / ".config" / "opencode").exists(),
         },
     }
@@ -639,7 +632,7 @@ def project_init_cmd(
     harness: str | None = typer.Option(
         None,
         "--harness",
-        help="Optional comma-separated harnesses (claude,agy,codex,dsh,opencode,cursor or 'all').",
+        help="Optional comma-separated harnesses (claude,agy,codex,dsh,opencode or 'all').",
     ),
     workflow: Annotated[
         list[str] | None,
@@ -930,7 +923,7 @@ def init_cmd(
     harness: str = typer.Option(
         "claude,agy",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode or 'all'.",
     ),
     bootloader: bool = typer.Option(
         True, "--bootloader/--no-bootloader", help="Also generate reusable agpkg-runner subagent."
@@ -1340,7 +1333,7 @@ def mount_cmd(
     harness: str = typer.Option(
         "claude",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode or 'all'.",
     ),
     model_profile: str | None = typer.Option(
         None,
@@ -1381,7 +1374,7 @@ def prepare_cmd(
     harness: str = typer.Option(
         "claude",
         "--harness",
-        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode,cursor or 'all'.",
+        help="Comma-separated harnesses: claude,agy,codex,dsh,opencode or 'all'.",
     ),
     model_profile: str | None = typer.Option(
         None,

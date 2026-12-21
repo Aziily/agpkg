@@ -109,9 +109,6 @@ def test_run_quickstart_all_four_harnesses_and_home_guard(tmp_path: Path) -> Non
         ".opencode/skills/agpkg/SKILL.md",
         ".opencode/agents/agpkg-runner.md",
         ".opencode/agents/agpkg-runner-ro.md",
-        ".cursor/rules/agpkg.mdc",
-        ".cursor/agents/agpkg-runner.md",
-        ".cursor/agents/agpkg-runner-ro.md",
     ):
         assert (target / rel).is_file(), f"missing {rel}"
     assert "preset-agpkg-runner-ro" in (target / ".dsh" / "agpkg-runner.yml").read_text("utf-8")

@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-20T18:20:35Z",
+  "generated_at": "2026-12-21T13:55:24Z",
   "host_dotfiles_unchanged": true,
   "changed_host_dotfiles": [],
   "summary": {
     "all_passed": true,
-    "tests_passed": 4,
-    "tests_total": 4
+    "tests_passed": 3,
+    "tests_total": 3
   },
   "results": {
     "opencode_live_bugfix": {
@@ -97,54 +97,25 @@
       "passed": true,
       "prepare_mode": "bootloader"
     },
-    "cursor_cli_and_doctor": {
-      "test": "cursor_real_cli_mcp_and_6harness_doctor",
-      "cursor_version": "2026.10.16-e3cb207",
-      "cursor_auth_status": "not_logged_in",
-      "cursor_live_llm_note": "Local cursor-agent is not logged in (CURSOR_API_KEY unset); verified against real cursor-agent binary (version, status, project-local .cursor/mcp.json parsing via `cursor-agent mcp list`, verbatim restore, and 0 writes to ~/.cursor). Run `cursor-agent login` or export CURSOR_API_KEY to execute live Cursor LLM turns.",
-      "quickstart_files_ok": true,
-      "cursor_mcp_list_returncode": 0,
-      "cursor_mcp_list_parsed_scoped_entry": true,
-      "cursor_mcp_list_parsed_existing_entry": true,
-      "cursor_mcp_list_output_excerpt": "user-existing-echo: not loaded (needs approval)\nagpkg-serena-probe: not loaded (needs approval)",
-      "cursor_mcp_restored_verbatim": true,
-      "doctor_returncode": 0,
-      "doctor_harnesses_reported": [
-        "agy",
-        "claude",
-        "codex",
-        "cursor",
-        "dsh",
-        "opencode"
-      ],
-      "doctor_all_six_present": true,
-      "doctor_opencode_available": true,
-      "doctor_opencode_version": "1.19.6",
-      "doctor_cursor_available": true,
-      "doctor_cursor_version": "2026.10.16-e3cb207",
-      "doctor_cursor_auth_status": "not_logged_in",
-      "passed": true
-    },
     "isolated_wheel_smoke": {
       "test": "isolated_wheel_build_and_install_smoke",
       "wheel_filename": "agpkg-0.1.0-py3-none-any.whl",
       "sdist_filename": "agpkg-0.1.0.tar.gz",
-      "wheel_size_bytes": 408686,
+      "wheel_size_bytes": 401813,
       "agpkg_version": "0.1.0",
       "doctor_returncode": 0,
-      "doctor_harnesses_count": 6,
+      "doctor_harnesses_count": 5,
       "quickstart_all_returncode": 0,
       "quickstart_selected_harnesses": [
         "agy",
         "claude",
         "codex",
-        "cursor",
         "dsh",
         "opencode"
       ],
       "flow_sync_returncode": 0,
       "flow_sync_built_in_agents_count": 6,
-      "all_6_harness_files_present": true,
+      "all_5_harness_files_present": true,
       "passed": true
     }
   }

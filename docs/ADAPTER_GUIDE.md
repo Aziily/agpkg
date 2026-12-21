@@ -17,10 +17,9 @@ This guide explains how to implement a new `HarnessAdapter` in `agpkg` so any co
 | `src/agpkg/quickstart.py` | Add binary detection probes in `ALL_HARNESSES` / `_HARNESS_PROBES` |
 | `src/agpkg/runner.py` & `src/agpkg/sandbox.py` | Allow project-local directory pruning in `_prune_empty_harness_parents()`, register restore manifest filenames in `_FORBIDDEN_SECRET_FILENAMES`, and mask the harness's global host dotdir in `_HOST_HIDDEN_DOTDIRS` |
 
-Use the six built-in adapters as reference implementations:
+Use the five built-in adapters as reference implementations:
 - **Markdown + YAML frontmatter + JSON MCP**: `src/agpkg/adapters/claude.py` (`.claude/agents/*.md`, `.mcp.json`)
 - **OpenCode Markdown + YAML `permission` rules + `opencode.json` local MCP**: `src/agpkg/adapters/opencode.py` (`.opencode/agents/*.md`, `opencode.json`, `AGENTS.md`)
-- **Cursor Markdown + MDC rules + `.cursor/mcp.json`**: `src/agpkg/adapters/cursor.py` (`.cursor/agents/*.md`, `.cursor/rules/agpkg.mdc`, `.cursor/mcp.json`)
 - **Per-agent directories + strict tool allowlist + JSON MCP**: `src/agpkg/adapters/agy.py` (`.agents/agents/<name>/agent.md`, `.agents/mcp_config.json`)
 - **TOML role definitions + TOML MCP section merge/restore**: `src/agpkg/adapters/codex.py` (`.codex/agents/*.toml`, `.codex/config.toml`)
 - **Overlay YAML + headless runner command**: `src/agpkg/adapters/dsh.py` (`.dsh/`)
@@ -200,7 +199,7 @@ Map `ModelTier` (`"fast"`, `"balanced"`, `"strong"`) for both `"default"` and `"
 
 When a recipe declares `[[mcp]]` servers:
 
-1. **JSON configs** (e.g., `.mcp.json`, `.cursor/mcp.json`, `.opencode/mcp.json`): reuse `merge_mcp_json_config()` and `restore_json_mcp_config()` from `src/agpkg/adapters/base.py`. They automatically preserve pre-existing servers and write restore manifests atomically with mode `0600` (`atomic_write_private_text` with `O_NOFOLLOW`).
+1. **JSON configs** (e.g., `.mcp.json`, `.agents/mcp_config.json`, `opencode.json`): reuse `merge_mcp_json_config()` and `restore_json_mcp_config()` from `src/agpkg/adapters/base.py`. They automatically preserve pre-existing servers and write restore manifests atomically with mode `0600` (`atomic_write_private_text` with `O_NOFOLLOW`).
 2. **Non-JSON configs** (e.g., TOML or YAML): follow `merge_codex_mcp_config()` / `restore_codex_mcp_config()` in `src/agpkg/adapters/codex.py` and register the format dispatch in `base.py:restore_mcp_config()`.
 3. **Sandbox masking**: Add every restore manifest filename your adapter writes to `_FORBIDDEN_SECRET_FILENAMES` in `src/agpkg/sandbox.py` so `bwrap`, `seatbelt`, and `docker` sandboxes cannot read backed-up host MCP credentials.
 4. **Redacted writes**: Always write generated subagent Markdown/TOML/YAML files with `write_redacted_text()` or `write_redacted_json()` from `src/agpkg/paths.py`.

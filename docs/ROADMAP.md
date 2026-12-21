@@ -9,7 +9,7 @@ Open a [Feature Request](../.github/ISSUE_TEMPLATE/feature_request.yml) (`feat`)
 ## Shipped (`v0.1.0`)
 
 - [x] **Declarative Recipe Schema (`v1.0` / `v1.1`)**: `agpkg.toml` with 40-char Git SHA pinning (`upstream.lock`), 4-level coordinates (`<kind>::<source>::<agent>::<branch>`), `lineage.tier`, and per-role `readonly` / `max_turns` budgets.
-- [x] **6 Native Harness Adapters**: Claude Code (`claude`), Codex CLI (`codex`), Cursor (`cursor`), OpenCode (`opencode`), DeepSeek Harness (`dsh`), and Antigravity (`agy`), plus loopback protocol bridges (`responses`, `gemini`) and zero writes to global dotfiles (`5` live-LLM E2E verified + Cursor real CLI/MCP verified in [`e2e_opencode_cursor_20261220.json`](benchmarks/e2e_opencode_cursor_20261220.json)).
+- [x] **5 Native Harness Adapters (5/5 Live-LLM Verified)**: Claude Code (`claude`), Codex CLI (`codex`), OpenCode (`opencode`), DeepSeek Harness (`dsh`), and Antigravity (`agy`), plus loopback protocol bridges (`responses`, `gemini`) and zero writes to global dotfiles (live OpenCode E2E & wheel smoke in [`e2e_opencode_20261220.json`](benchmarks/e2e_opencode_20261220.json)).
 - [x] **11 Built-in Recipes + `serena` Env Tool Pack**: `brainstorm`, `coder`, `debugger`, `verifier`, `deep-code-review`, `agentless`, `researchboost`, `researchboost--asm-opt`, `nanolize`, `openevolve`, `trailofbits-skills`, and `tools/serena`.
 - [x] **Isolation & Verification Plane**: Ephemeral `git-worktree` / `ro-snapshot`, physical `hidden_paths` stripping with git-history sealing, host-side SHA-256 `freeze`/`verify` (`FAIL_TAMPERED`), fail-closed `agpkg apply`, and secret redaction.
 - [x] **`FLOW.md` Composition & Offline Canvas**: `[agent]`, `[workflow]`, and `[tool]` (`loop`, `hook`, `gate::*`) on one shared worktree, with round-trip Draw.io HTML rendering (`agpkg flow render` / `decompile`).
@@ -19,12 +19,12 @@ Open a [Feature Request](../.github/ISSUE_TEMPLATE/feature_request.yml) (`feat`)
 
 ## Planned (`v0.2.x`)
 
-### 1. Shipped Harness Adapters (`src/agpkg/adapters/`)
+### 1. Harness Adapters (`src/agpkg/adapters/`)
 
 Following [docs/ADAPTER_GUIDE.md](ADAPTER_GUIDE.md) with project-local bootloaders and zero global dotfile edits:
 
-- [x] **Cursor (`cursor`)**: Project-local `.cursor/rules/agpkg.mdc`, `.cursor/agents/agpkg-runner[-ro].md`, and `.cursor/mcp.json` wiring with verbatim `0600` backup/restore verified against real `cursor-agent@2026.10.16` (`cursor-agent mcp list`).
 - [x] **OpenCode (`opencode`)**: Native read-only (`edit`/`write`/`patch`/`bash: deny`) & writable role compilation (`.opencode/agents/`, `opencode.json`) with live E2E verified on `opencode@1.19.6` + `deepseek/deepseek-flash`.
+- [ ] **Future community adapters**: Additional harnesses with native subagent / headless execution support can be added declaratively following [docs/ADAPTER_GUIDE.md](ADAPTER_GUIDE.md).
 
 ### 2. Registry & PyPI `0.2.x`
 

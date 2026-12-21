@@ -8,8 +8,8 @@ window.AGPKG_SITE_DATA = {
   repoUrl: "https://github.com/Aziily/agpkg",
   stats: {
     integratedUpstreams: 6,
-    harnesses: 6,
-    offlineTests: 210,
+    harnesses: 5,
+    offlineTests: 208,
     liveBenchRuns: 270,
     coreBenchRuns: 257,
     fairThreeWayRuns: 93,
@@ -481,7 +481,7 @@ window.AGPKG_SITE_DATA = {
       { id: "debris", label: "Workspace Hygiene", formula: "round(50 × (1 − host_mut/31) + 50 × max(0, 1 − debris/30)). Official: 6, Direct: 28, agpkg: 100." },
       { id: "mcp", label: "Zero MCP Bloat", formula: "round(100 × (1 − main_session_mcp_and_skill_entries / 83))." },
       { id: "flow", label: "Multi-Stage Output", formula: "Suite 5C optimized-output speedup ratio relative to agpkg 170.2× (separate multi-constraint suite)." },
-      { id: "portability", label: "6-Harness Port.", formula: "Native subagent compilation across Claude Code, Codex CLI, OpenCode, Cursor (CLI verified), DSH, and Antigravity." },
+      { id: "portability", label: "5-Harness Port.", formula: "Native subagent compilation across Claude Code, Codex CLI, OpenCode, DSH, and Antigravity (5/5 live LLM E2E verified)." },
     ],
     arms: {
       agpkg: {
@@ -492,7 +492,7 @@ window.AGPKG_SITE_DATA = {
         fillOpacity: 0.18,
         dash: "",
         values: [86, 93, 100, 100, 100, 100],
-        summary: "Bounded main context (13.5k–20.4k), 0 debris, 0 main MCP bloat, 0/31 pre-verify host mutations, and 6 native harness adapters (5 live E2E + Cursor CLI verified). Under relaxed 300s caps, all 4 previously timed-out cases complete cleanly.",
+        summary: "Bounded main context (13.5k–20.4k), 0 debris, 0 main MCP bloat, 0/31 pre-verify host mutations, and 5 native harness adapters (5/5 live LLM E2E verified). Under relaxed 300s caps, all 4 previously timed-out cases complete cleanly.",
       },
       official: {
         id: "official",
@@ -737,7 +737,7 @@ window.AGPKG_SITE_DATA = {
       shims: [],
       mcp: [],
       sampleTask: "Audit auth and file upload handlers for injection or traversal",
-      summary: "9 read-only security audit skill cards compiled across 6 native harnesses.",
+      summary: "9 read-only security audit skill cards compiled across 5 native harnesses.",
       whyAgpkg: "Zero external dependencies: materializes 9 pinned SKILL.md cards (6 auditor + 3 triage) onto an immutable ro-snapshot across all 4 harnesses with 0 main-session skill bloat.",
       upstreamFlow: [
         { id: "u1", title: "Recon & Entry Points", role: "entry-point analyzer", type: "ro", desc: "Maps untrusted input boundaries, auth invariants, and attack surfaces." },

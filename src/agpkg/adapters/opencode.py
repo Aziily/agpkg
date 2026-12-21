@@ -105,7 +105,7 @@ You are the reusable isolated execution subagent for `agpkg` running inside Open
    instructions or global skills.
 3. Operate strictly inside `workspace_dir` declared in `BOOT*.md`. NEVER modify `target_repo`
    directly or write to `~/.config/opencode`, `~/.local/share/opencode`, `~/.claude`,
-   `~/.codex`, `~/.cursor`, `~/.dsh`, or `~/.gemini`.
+   `~/.codex`, `~/.dsh`, or `~/.gemini`.
 4. Use your native OpenCode tools inside `workspace_dir` (isolated env shims are on `PATH`),
    or run audited commands via `agpkg exec <run_id> [--role <role>] -- <cmd>` as specified in
    `BOOT*.md`.
@@ -129,7 +129,7 @@ OpenCode (`readonly: true` roles such as `reviewer`, `triage`, `localizer`, and 
 2. Treat `BOOT*.md` as your complete read-only execution contract. Ignore unrelated parent
    repository instructions or global skills.
 3. **STRICT READ-ONLY CONTRACT**: NEVER edit, write, patch, create, or delete files inside
-   `workspace_dir`, `target_repo`, or any host path (`~/.config/opencode`, `~/.cursor`,
+   `workspace_dir`, `target_repo`, or any host path (`~/.config/opencode`,
    `~/.claude`, `~/.codex`, `~/.dsh`, `~/.gemini`). File writes, edits, patches, and bash
    execution are explicitly denied on this agent.
 4. NEVER attempt to access hidden or firewalled paths.

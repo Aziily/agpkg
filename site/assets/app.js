@@ -140,13 +140,13 @@
       "proof.flowSub": "170.2× vs 54.1×<br />−42.3% main ctx",
       "bento.kicker": "02 · CAPABILITIES & ISOLATION",
       "bento.title": "Everything the specialist needs.<br />Nothing your session doesn't.",
-      "bento.lead": "Private dependencies, native cross-harness subagents across 6 adapters, cryptographic host verification, and composable pipelines — engineered as physical boundaries.",
+      "bento.lead": "Private dependencies, native cross-harness subagents across 5 adapters, cryptographic host verification, and composable pipelines — engineered as physical boundaries.",
       "bento.t1Title": "Isolated environments, zero global dotfile edits",
-      "bento.t1Desc": "Each package pins a 40-char upstream SHA and private <code>.venv</code> inside <code>$AGPKG_HOME</code>. Your <code>~/.claude</code>, <code>~/.codex</code>, <code>~/.dsh</code>, and <code>~/.gemini</code> remain completely untouched.",
-      "bento.t2Badge": "CROSS-HARNESS · 6 ADAPTERS",
-      "bento.t2Title": "One <code>agpkg.toml</code>, six native harnesses",
-      "bento.t2Desc": "Compile read-only and read-write subagents natively for Claude Code, Codex CLI, OpenCode, Cursor, DeepSeek Harness, and Antigravity without vendor lock-in.",
-      "bento.t2Micro": "5 live E2E + Cursor CLI verified",
+      "bento.t1Desc": "Each package pins a 40-char upstream SHA and private <code>.venv</code> inside <code>$AGPKG_HOME</code>. Your <code>~/.claude</code>, <code>~/.codex</code>, <code>~/.config/opencode</code>, <code>~/.dsh</code>, and <code>~/.gemini</code> remain completely untouched.",
+      "bento.t2Badge": "CROSS-HARNESS · 5 ADAPTERS",
+      "bento.t2Title": "One <code>agpkg.toml</code>, five native harnesses",
+      "bento.t2Desc": "Compile read-only and read-write subagents natively for Claude Code, Codex CLI, OpenCode, DeepSeek Harness, and Antigravity without vendor lock-in.",
+      "bento.t2Micro": "5/5 live LLM E2E verified",
       "bento.t3Desc": "Frozen <code>tests/</code> are hashed with <code>O_NOFOLLOW</code> on the host. Any 1-byte mutation triggers an instant crimson <code>EXIT 5 · BLOCKED</code> verdict while your host repo stays <code>0B</code> touched.",
       "bento.t4Title": "Chain specialists on one checkpointed worktree",
       "bento.t4Desc": "Compose Security → Speedup → Shrink stages with deterministic <code>[tool]</code> gates and automatic checkpoint rollback — keeping main context <code>−42.3%</code> smaller.",
@@ -200,7 +200,7 @@
       "prior.r4c1": "Manual prompt copy",
       "prior.r4c2": "Often single-harness",
       "prior.r4c3": "Own LLM loop / CI runner",
-      "prior.r4c4": "6 native adapters · 0 daemon",
+      "prior.r4c4": "5 native adapters · 0 daemon",
       "prior.r5": "Shared-worktree <code>FLOW.md</code> + WebUI sync",
       "prior.r5c1": "Degrades on multi-goal",
       "prior.r5c2": "Single specialist only",
@@ -272,7 +272,7 @@
       "cta.f5": "role-scoped system & boot templates",
       "qs.kicker": "06 · REAL ARTIFACT & QUICKSTART",
       "qs.title": "Inspect a verified run. Try it in 60 seconds.",
-      "qs.lead": "See real host SHA-256 verification and branch-safe diff output, then launch your first isolated run in 3 commands or 1 prompt across all 6 harnesses.",
+      "qs.lead": "See real host SHA-256 verification and branch-safe diff output, then launch your first isolated run in 3 commands or 1 prompt across all 5 harnesses.",
       "art.chromeTitle": "Real Run Artifact · pypa/packaging · optimize::nvlabs::nanolize",
       "art.badgeClean": "HOST: 0 EDITS",
       "art.leftHead": "01 · Run & verify",
@@ -286,7 +286,7 @@
       "qs.s2Title": "Run specialist workflow in an isolated worktree",
       "qs.s3Title": "Verify on host, then apply explicitly to a branch",
       "qs.s3Note": "If no defects require edits, <code>agpkg run</code> exits cleanly with an empty diff and zero workspace changes.",
-      "qs.pLead": "Paste directly into <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>OpenCode</strong>, <strong>Cursor</strong>, <strong>DeepSeek Harness</strong>, or <strong>Antigravity</strong> (replace <code>&lt;harness&gt;</code> with <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>cursor</code>, <code>dsh</code>, or <code>agy</code>):",
+      "qs.pLead": "Paste directly into <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>OpenCode</strong>, <strong>DeepSeek Harness</strong>, or <strong>Antigravity</strong> (replace <code>&lt;harness&gt;</code> with <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>dsh</code>, or <code>agy</code>):",
       "qs.guarantee": "Project-local only — <code>~/.claude</code>, <code>~/.codex</code>, <code>~/.dsh</code>, and <code>~/.gemini</code> are never touched.",
       "qs.footTag": "FAIL-CLOSED · EXPLICIT APPLY",
       "qs.roadmap": "v0.2.x Roadmap: Env-scoped MCP registry · Remote recipe index · Signed OIDC PyPI releases",
@@ -356,13 +356,13 @@
       "proof.flowSub": "170.2× vs 54.1×<br />上下文减少 42.3%",
       "bento.kicker": "02 · 核心能力与隔离边界",
       "bento.title": "专业 Agent 所需一应俱全，<br />主会话零多余负担。",
-      "bento.lead": "私有依赖环境、6 大原生 Harness 子 Agent 编译、宿主机密码学校验与可组合流水线——全部构建为物理隔离边界。",
+      "bento.lead": "私有依赖环境、5 大原生 Harness 子 Agent 编译、宿主机密码学校验与可组合流水线——全部构建为物理隔离边界。",
       "bento.t1Title": "独立隔离环境，零全局配置文件改动",
-      "bento.t1Desc": "每个包在 <code>$AGPKG_HOME</code> 内锁定 40 位上游 SHA 与私有 <code>.venv</code>。您的 <code>~/.claude</code>、<code>~/.codex</code>、<code>~/.dsh</code> 与 <code>~/.gemini</code> 始终原封不动。",
-      "bento.t2Badge": "跨 HARNESS · 6 大原生适配",
-      "bento.t2Title": "一份 <code>agpkg.toml</code>，编译六大原生 Harness",
-      "bento.t2Desc": "无供应商锁定，原生编译只读/读写子 Agent 至 Claude Code、Codex CLI、OpenCode、Cursor、DeepSeek Harness 与 Antigravity。",
-      "bento.t2Micro": "5 个实机 E2E 验证 + Cursor CLI 验证",
+      "bento.t1Desc": "每个包在 <code>$AGPKG_HOME</code> 内锁定 40 位上游 SHA 与私有 <code>.venv</code>。您的 <code>~/.claude</code>、<code>~/.codex</code>、<code>~/.config/opencode</code>、<code>~/.dsh</code> 与 <code>~/.gemini</code> 始终原封不动。",
+      "bento.t2Badge": "跨 HARNESS · 5 大原生适配",
+      "bento.t2Title": "一份 <code>agpkg.toml</code>，编译五大原生 Harness",
+      "bento.t2Desc": "无供应商锁定，原生编译只读/读写子 Agent 至 Claude Code、Codex CLI、OpenCode、DeepSeek Harness 与 Antigravity。",
+      "bento.t2Micro": "5/5 全部实机 LLM E2E 验证",
       "bento.t3Desc": "冻结的 <code>tests/</code> 由宿主机通过 <code>O_NOFOLLOW</code> 计算 SHA-256。哪怕 1 字节篡改也会立刻触发 <code>EXIT 5 · BLOCKED</code> 拦截，宿主机仓库保持 <code>0B</code> 改动。",
       "bento.t4Title": "单 worktree 检查点串联多阶段专业 Agent",
       "bento.t4Desc": "在同一隔离 worktree 上编排 安全修复 → 性能优化 → 代码精简，配合确定性 <code>[tool]</code> 闸门与自动回滚，主会话上下文减少 <code>42.3%</code>。",
@@ -416,7 +416,7 @@
       "prior.r4c1": "手动复制提示词",
       "prior.r4c2": "常绑定单一工具",
       "prior.r4c3": "自建 LLM 循环 / CI",
-      "prior.r4c4": "6 大原生适配 · 零守护进程",
+      "prior.r4c4": "5 大原生适配 · 零守护进程",
       "prior.r5": "共享 worktree <code>FLOW.md</code> + WebUI 同步",
       "prior.r5c1": "多目标下质量退化",
       "prior.r5c2": "单任务孤岛运行",
@@ -488,7 +488,7 @@
       "cta.f5": "按角色隔离的系统与启动提示模板",
       "qs.kicker": "06 · 真实运行产物与快速上手",
       "qs.title": "先看真实校验产物，60 秒完成首次运行。",
-      "qs.lead": "直观查看宿主机 SHA-256 校验与分支安全 Diff，然后用 3 条命令或一条提示词在 6 大 Harness 上启动你的首次隔离运行。",
+      "qs.lead": "直观查看宿主机 SHA-256 校验与分支安全 Diff，然后用 3 条命令或一条提示词在 5 大 Harness 上启动你的首次隔离运行。",
       "art.chromeTitle": "真实运行产物 · pypa/packaging · optimize::nvlabs::nanolize",
       "art.badgeClean": "宿主机：0 改动",
       "art.leftHead": "01 · 运行与校验",
@@ -502,7 +502,7 @@
       "qs.s2Title": "在隔离的 worktree 中运行任务",
       "qs.s3Title": "校验后将修改应用到独立分支",
       "qs.s3Note": "若未发现需要修改的缺陷，<code>agpkg run</code> 将以空 Diff 干净退出，对工作区零改动。",
-      "qs.pLead": "直接粘贴至 <strong>Claude Code</strong>、<strong>Codex CLI</strong>、<strong>OpenCode</strong>、<strong>Cursor</strong>、<strong>DeepSeek Harness</strong> 或 <strong>Antigravity</strong>（将 <code>&lt;harness&gt;</code> 替换为 <code>claude</code>、<code>codex</code>、<code>opencode</code>、<code>cursor</code>、<code>dsh</code> 或 <code>agy</code>）：",
+      "qs.pLead": "直接粘贴至 <strong>Claude Code</strong>、<strong>Codex CLI</strong>、<strong>OpenCode</strong>、<strong>DeepSeek Harness</strong> 或 <strong>Antigravity</strong>（将 <code>&lt;harness&gt;</code> 替换为 <code>claude</code>、<code>codex</code>、<code>opencode</code>、<code>dsh</code> 或 <code>agy</code>）：",
       "qs.guarantee": "仅限当前项目目录——绝不修改 <code>~/.claude</code>、<code>~/.codex</code>、<code>~/.dsh</code> 或 <code>~/.gemini</code>。",
       "qs.footTag": "默认失败关闭 · 显式应用",
       "qs.roadmap": "v0.2.x 路线图：按环境隔离 MCP 注册表 · 远程配方索引 · OIDC 签名 PyPI 发布",
@@ -1317,14 +1317,13 @@
     },
   });
 
-  // --- Bento Tile 2: 6-Harness Symmetrical Native Subagent Fan-Out (Staggered Ambient Pulses) ---
+  // --- Bento Tile 2: 5-Harness Symmetrical Native Subagent Fan-Out (Staggered Ambient Pulses) ---
   const HARNESS_DOCKS = [
-    { id: "claude", name: "Claude Code", sub: ".claude/agents/ · RO/RW", color: "#D97706", y: 8, delay: "0s" },
-    { id: "codex", name: "Codex CLI", sub: ".codex/agents/ · sandbox", color: "#10B981", y: 50, delay: "-0.38s" },
-    { id: "opencode", name: "OpenCode", sub: ".opencode/agents/ · RO/RW", color: "#0EA5E9", y: 92, delay: "-0.76s" },
-    { id: "cursor", name: "Cursor", sub: ".cursor/agents/ · CLI verified", color: "#8B5CF6", y: 134, delay: "-1.14s" },
-    { id: "dsh", name: "DeepSeek Harness", sub: "runner-ro · 0600 MCP", color: "#4F46E5", y: 176, delay: "-1.52s" },
-    { id: "agy", name: "Antigravity", sub: ".gemini/agents/ · native", color: "#0284C7", y: 218, delay: "-1.90s" },
+    { id: "claude", name: "Claude Code", sub: ".claude/agents/ · RO/RW", color: "#D97706", y: 14, delay: "0s" },
+    { id: "codex", name: "Codex CLI", sub: ".codex/agents/ · sandbox", color: "#10B981", y: 62, delay: "-0.45s" },
+    { id: "opencode", name: "OpenCode", sub: ".opencode/agents/ · RO/RW", color: "#0EA5E9", y: 110, delay: "-0.90s" },
+    { id: "dsh", name: "DeepSeek Harness", sub: "runner-ro · 0600 MCP", color: "#4F46E5", y: 158, delay: "-1.35s" },
+    { id: "agy", name: "Antigravity", sub: ".agents/agents/ · native", color: "#0284C7", y: 206, delay: "-1.80s" },
   ];
   let activeHarness = "claude";
 
@@ -1338,10 +1337,10 @@
 
     host.innerHTML = `
       <svg viewBox="0 0 420 260" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <!-- 6 Symmetrical Curved Fiber-Optic Fan-Out Paths with Staggered Ambient Light Pulses -->
+        <!-- 5 Symmetrical Curved Fiber-Optic Fan-Out Paths with Staggered Ambient Light Pulses -->
         ${HARNESS_DOCKS.map((h) => {
           const on = h.id === activeHarness;
-          const cy = h.y + 17;
+          const cy = h.y + 19;
           const pathId = `hpath-${h.id}`;
           const pathD = `M 124 130 C 166 130, 174 ${cy}, 212 ${cy}`;
           return `
@@ -1361,18 +1360,18 @@
           <text x="61" y="68" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${currentLang === "zh" ? "单份声明" : "Single"}</text>
           <text x="61" y="85" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${currentLang === "zh" ? "清单文件" : "Manifest"}</text>
           <rect x="13" y="99" width="96" height="24" rx="7" fill="var(--tint-verify)"/>
-          <text x="61" y="114.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="var(--accent-verify)">6× RO / RW</text>
+          <text x="61" y="114.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="700" fill="var(--accent-verify)">5× RO / RW</text>
         </g>
 
-        <!-- 6 Interactive Harness Docks -->
+        <!-- 5 Interactive Harness Docks -->
         ${HARNESS_DOCKS.map((h) => {
           const on = h.id === activeHarness;
           return `
             <g class="harness-dock-node" data-harness-id="${h.id}" style="cursor:pointer;" transform="translate(206, ${h.y})">
-              <rect x="0" y="0" width="208" height="35" rx="10" fill="var(--svg-card-fill)" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 1.55 : 1.15}" opacity="${on ? 1 : 0.90}"/>
-              <circle cx="14" cy="17.5" r="4" fill="${h.color}"/>
-              <text x="25" y="15.5" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--ink)">${esc(h.name)}</text>
-              <text x="25" y="29" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-muted)">${esc(h.sub)}</text>
+              <rect x="0" y="0" width="208" height="38" rx="10" fill="var(--svg-card-fill)" stroke="${on ? h.color : "var(--border)"}" stroke-width="${on ? 1.55 : 1.15}" opacity="${on ? 1 : 0.90}"/>
+              <circle cx="14" cy="19" r="4" fill="${h.color}"/>
+              <text x="25" y="16.5" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="800" fill="var(--ink)">${esc(h.name)}</text>
+              <text x="25" y="30.5" font-family="JetBrains Mono, monospace" font-size="9.8" fill="var(--ink-muted)">${esc(h.sub)}</text>
             </g>
           `;
         }).join("")}
@@ -2093,7 +2092,7 @@
       scopeZh: "4 仓库 · 14 漏洞",
       official: "0.93 F1 (3 TO · Claude-only)",
       direct: "0.97 F1 (1 FP)",
-      agpkg: "0.92 comp · 0.897 F1 (300s · 6 harnesses)",
+      agpkg: "0.92 comp · 0.897 F1 (300s · 5 harnesses)",
       peak: "40.6k / 16.3k → 16.0k",
       hygiene: "11 skills · 0 → 0 bloat",
     },
@@ -3549,7 +3548,7 @@
   // Search Catalog
   const SEARCH_INDEX = [
     { title: "Watch 38s Walkthrough Demo", sub: "1080p light video player with 5 clickable chapters", kind: "Video", action: () => { openDemoModal(); } },
-    { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 6-Harness Fan-Out, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
+    { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 5-Harness Fan-Out, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
     { title: "Context-Isolation Arena", sub: "pypa/packaging 128k side-by-side comparison", kind: "Section", action: () => { location.hash = "#mental-model"; } },
     { title: "Comparison with Official", sub: "Official vs Skill vs Direct vs agpkg · Quadrant, FLOW Frontier, 300s, Radar", kind: "Section", action: () => { location.hash = "#benchmarks"; } },
     { title: "Why agpkg? Comparison Matrix", sub: "Direct Prompt · Official Repo / Plugin · Workflow / Flow Framework vs agpkg", kind: "Section", action: () => { location.hash = "#prior-art"; } },
