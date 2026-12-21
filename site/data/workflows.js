@@ -737,7 +737,7 @@ window.AGPKG_SITE_DATA = {
       shims: [],
       mcp: [],
       sampleTask: "Audit auth and file upload handlers for injection or traversal",
-      summary: "9 read-only security audit skill cards compiled across 4 native harnesses.",
+      summary: "9 read-only security audit skill cards compiled across 6 native harnesses.",
       whyAgpkg: "Zero external dependencies: materializes 9 pinned SKILL.md cards (6 auditor + 3 triage) onto an immutable ro-snapshot across all 4 harnesses with 0 main-session skill bloat.",
       upstreamFlow: [
         { id: "u1", title: "Recon & Entry Points", role: "entry-point analyzer", type: "ro", desc: "Maps untrusted input boundaries, auth invariants, and attack surfaces." },

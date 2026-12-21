@@ -121,7 +121,7 @@
       "mob.capabilities": "Capabilities & Isolation",
       "mob.benchmarks": "Comparison & Positioning",
       "mob.architecture": "FLOW.md & Architecture",
-      "mob.packages": "Integrated Agents (6)",
+      "mob.packages": "Reference Packages",
       "mob.quickstart": "Real Artifact & Quickstart",
       "mob.searchBtn": "Search packages…",
       "mob.github": "GitHub Repository ↗",
@@ -162,44 +162,51 @@
       "arena.disclosure": "Specialist subagent tokens (2.70M combined) run outside host context",
       "bench.kicker": "03 · COMPARISON & POSITIONING",
       "bench.title": "Official vs Skill vs Direct vs agpkg",
-      "bench.lead": "Measured side-by-side across six upstream specialist repos — keeping main-session context flat and your host checkout untouched until explicit apply.",
+      "bench.lead": "Measured side-by-side against original upstream repositories and direct prompting — keeping main-session context flat and your host checkout untouched until explicit apply.",
       "bench.linkReport": "Full Report ↗",
       "bench.linkPrior": "Prior Art ↗",
       "bench.provenance": "Verified benchmark JSON",
-      "prior.kicker": "ECOSYSTEM POSITIONING · PRIOR ART",
+      "align.kicker": "UPSTREAM ALIGNMENT · 3-WAY SUMMARY",
+      "align.title": "Original Repo Alignment & Isolation Parity",
+      "align.desc": "Direct side-by-side results comparing each original upstream repository, Direct prompting, and agpkg isolated subagent runs (deepseek-flash).",
+      "align.foot": "93 matched 3-way runs + 9 nano-coding Skill v1.1 runs + 4 relaxed 300s recovery runs on deepseek-flash (N=1/prompt; 10w+100r idle-CPU timing for kernels).",
+      "prior.kicker": "ARCHITECTURE COMPARISON · POSITIONING",
       "prior.title": "Why agpkg?",
-      "prior.desc": "How agpkg fills the isolated execution gap alongside skill managers, native worktrees, and workflow DSLs.",
+      "prior.desc": "How an isolated subagent runtime differs from direct prompting, running official repos in-place, and standalone workflow frameworks.",
       "prior.docLink": "docs/PRIOR_ART.md ↗",
       "prior.colCap": "Capability",
-      "prior.colWorktree": "Native Worktree",
-      "prior.colDsl": "Workflow DSL",
-      "prior.colAgpkgSub": "Isolated runtime",
+      "prior.colDirect": "Direct Prompt",
+      "prior.colDirectSub": "in-session · in-place",
+      "prior.colOfficial": "Official Repo / Plugin",
+      "prior.colOfficialSub": "global MCP · host checkout",
+      "prior.colFlow": "Workflow / Flow Framework",
+      "prior.colAgpkgSub": "Isolated runtime + FLOW.md",
       "prior.r1": "Isolated <code>.venv</code> &amp; run-scoped MCP",
-      "prior.r1c1": "Global / repo scope",
-      "prior.r1c2": "Shared host env",
-      "prior.r1c3": "CI container only",
-      "prior.r1c4": "$AGPKG_HOME · 0600",
-      "prior.r2": "Cross-harness native subagents (6)",
-      "prior.r2c1": "SKILL.md prompts",
-      "prior.r2c2": "Claude Code only",
-      "prior.r2c3": "CI / custom loop",
-      "prior.r2c4": "6 native adapters",
-      "prior.r3": "Flat main-session context",
-      "prior.r3c1": "Loaded in-session",
-      "prior.r3c2": "Subagent isolated",
-      "prior.r3c3": "Separate runner",
-      "prior.r3c4": "14.7k median peak",
-      "prior.r4": 'Host-side <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> gate',
-      "prior.r4c1": "Install-time only",
-      "prior.r4c2": "Agent self-checks",
-      "prior.r4c3": "No local freeze",
-      "prior.r4c4": "EXIT 5 · 0 API keys",
+      "prior.r1c1": "Shared host env",
+      "prior.r1c2": "Global / repo MCP bloat",
+      "prior.r1c3": "CI / custom container",
+      "prior.r1c4": "$AGPKG_HOME · 0600 restore",
+      "prior.r2": "Flat main-session context &amp; zero debris",
+      "prior.r2c1": "80k–185k · host mutated",
+      "prior.r2c2": "133k peak · 30 debris",
+      "prior.r2c3": "Separate runner process",
+      "prior.r2c4": "14.7k flat · 0 host edits",
+      "prior.r3": 'Host-side <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> gate',
+      "prior.r3c1": "Agent edits tests in-place",
+      "prior.r3c2": "Self-checks inside repo",
+      "prior.r3c3": "No local freeze gate",
+      "prior.r3c4": "EXIT 5 · 0 API keys",
+      "prior.r4": "Cross-harness native subagents",
+      "prior.r4c1": "Manual prompt copy",
+      "prior.r4c2": "Often single-harness",
+      "prior.r4c3": "Own LLM loop / CI runner",
+      "prior.r4c4": "6 native adapters · 0 daemon",
       "prior.r5": "Shared-worktree <code>FLOW.md</code> + WebUI sync",
-      "prior.r5c1": "No pipelines",
-      "prior.r5c2": "Single subagent",
-      "prior.r5c3": "No local WebUI sync",
-      "prior.r5c4": "Checkpoints + sync",
-      "prior.honest": "Complementary, not exclusive — keep lightweight skills for everyday edits, dispatch heavy specialists through <code>agpkg</code>.",
+      "prior.r5c1": "Degrades on multi-goal",
+      "prior.r5c2": "Single specialist only",
+      "prior.r5c3": "Code/YAML · no local sync",
+      "prior.r5c4": "Checkpoints + MD ⇄ WebUI",
+      "prior.honest": "Complementary, not exclusive — use direct prompting for quick edits, dispatch heavy or multi-stage specialist workflows through <code>agpkg</code>.",
       "prior.whenNot": "When NOT to use agpkg →",
       "bench.divider": "DEEP-DIVE VISUALIZATIONS · EFFICIENCY QUADRANT · FLOW.md FRONTIER · 300s RECOVERY · RADAR",
       "bench.tabQuad": "Efficiency Quadrant (8/8)",
@@ -211,8 +218,8 @@
       "bench.lolliShrink": "Token Shrink %",
       "bench.lolliDirty": "Host Edits",
       "bench.recIntro": "Under matched <code>150s</code>/<code>180s</code> caps, 4 isolated runs timed out fail-closed. Under a relaxed <code>300s</code> cap (separate sensitivity addendum), <strong>all 4 recovered cleanly with 0 debris and 0 pre-verify host edits</strong>.",
-      "radar.title": "6-Upstream Capability Profile (93 Matched 3-Way Runs)",
-      "radar.desc": "Normalized 0–100 profile across all 6 upstreams — smoothly morphing across arms (hover or click to pin).",
+      "radar.title": "Capability Profile (93 Matched 3-Way Runs)",
+      "radar.desc": "Normalized 0–100 comparison overlaying Official, Direct, and agpkg simultaneously across all evaluated suites.",
       "radar.all": "All 3 Arms",
       "radar.official": "Official",
       "radar.direct": "Direct",
@@ -241,10 +248,10 @@
       "arch.lSandbox": "OS Sandbox",
       "arch.lGate": "SHA-256 Gate",
       "arch.lFlow": "FLOW.md Engine",
-      "pkg.kicker": "05 · INTEGRATED SPECIALIST AGENTS",
-      "pkg.title": "Six open-source specialists, ready to run",
-      "pkg.lead": "Every integrated upstream repository pins an exact 40-character Git SHA inside <code>$AGPKG_HOME</code> with isolated dependencies and zero global dotfile edits.",
-      "pkg.catAll": "All (6)",
+      "pkg.kicker": "05 · EXTENSIBLE PACKAGE REGISTRY",
+      "pkg.title": "Package any specialist agent. Start with reference recipes.",
+      "pkg.lead": "<code>agpkg</code> is a general-purpose isolation runtime — any GitHub agent repository compiles via 5 declarative files into <code>$AGPKG_HOME</code> with a pinned 40-char SHA and private <code>.venv</code>. Click any reference card below to expand details or open the upstream repo.",
+      "pkg.catAll": "All",
       "pkg.tabGraph": "Animated Workflow Graph",
       "pkg.tabRoles": "Roles & Isolation",
       "pkg.tabBench": "Benchmark Notes",
@@ -288,7 +295,7 @@
       "footer.lCap": "Capabilities & Isolation",
       "footer.lBench": "Comparison & Positioning",
       "footer.lArch": "FLOW.md & Architecture",
-      "footer.lPkg": "6 Integrated Agents",
+      "footer.lPkg": "Reference Packages",
       "footer.colDocs": "Documentation",
       "footer.lDocArch": "Architecture ↗",
       "footer.lDocBench": "Benchmark Report ↗",
@@ -330,7 +337,7 @@
       "mob.capabilities": "核心能力与上下文隔离",
       "mob.benchmarks": "对比评测与生态定位",
       "mob.architecture": "FLOW.md 与架构设计",
-      "mob.packages": "可用专业 Agent (6)",
+      "mob.packages": "参考包生态",
       "mob.quickstart": "真实产物与快速上手",
       "mob.searchBtn": "搜索包或章节…",
       "mob.github": "GitHub 仓库 ↗",
@@ -371,46 +378,53 @@
       "arena.disclosure": "子 Agent 总消耗 (2.70M) 完整隔离在主会话上下文之外",
       "bench.kicker": "03 · 对比评测与生态定位",
       "bench.title": "官方方案 vs Skill vs 直接提示 vs agpkg",
-      "bench.lead": "横跨 6 个上游专业仓库的同题实测——保持主会话上下文平坦，且在显式 apply 前对宿主机代码库零修改。",
+      "bench.lead": "与原始上游仓库及直接提示同题实测对比——保持主会话上下文稳定，且在显式 apply 前对宿主机代码库零修改。",
       "bench.linkReport": "完整报告 ↗",
       "bench.linkPrior": "生态对比 ↗",
       "bench.provenance": "已校验基准 JSON",
-      "prior.kicker": "生态定位 · 既有方案对比",
+      "align.kicker": "上游对齐 · 三方对照总表",
+      "align.title": "原始仓库效果对齐与隔离对比",
+      "align.desc": "直接对比每个原始上游仓库（含论文/官方基线）、Direct 直接提示与 agpkg 隔离子代理的同题实测结果（deepseek-flash）。",
+      "align.foot": "93 场同题三方实测 + 9 场 nano-coding Skill v1.1 + 4 场 300s 超时复测，统一使用 deepseek-flash（每题 N=1；数值内核采用 10w+100r 空闲 CPU 计测）。",
+      "prior.kicker": "架构对比 · 方案定位",
       "prior.title": "为什么选择 agpkg？",
-      "prior.desc": "清晰定位 agpkg 如何与技能管理器、原生 worktree 和工作流 DSL 互补，填补隔离执行层空白。",
+      "prior.desc": "直观对比直接提示、原地运行官方仓库/插件与类 Flow 编排框架，看清 agpkg 隔离运行时填补的空白。",
       "prior.docLink": "docs/PRIOR_ART.md ↗",
       "prior.colCap": "核心能力",
-      "prior.colWorktree": "原生 Worktree",
-      "prior.colDsl": "工作流 DSL",
-      "prior.colAgpkgSub": "隔离运行环境",
+      "prior.colDirect": "直接提示",
+      "prior.colDirectSub": "会话内 · 原地修改",
+      "prior.colOfficial": "官方仓库 / 插件",
+      "prior.colOfficialSub": "全局 MCP · 宿主工作区",
+      "prior.colFlow": "类 Flow 编排框架",
+      "prior.colAgpkgSub": "隔离运行时 + FLOW.md",
       "prior.r1": "独立 <code>.venv</code> 与单次运行独享 MCP",
-      "prior.r1c1": "全局 / 仓库级注入",
-      "prior.r1c2": "共享宿主机环境",
-      "prior.r1c3": "仅限 CI 容器",
-      "prior.r1c4": "$AGPKG_HOME · 权限 0600",
-      "prior.r2": '跨 Harness <span class="nowrap">原生子 Agent (6)</span>',
-      "prior.r2c1": "仅 SKILL.md 提示",
-      "prior.r2c2": "仅限 Claude Code",
-      "prior.r2c3": "CI / 自建循环",
-      "prior.r2c4": "6 大原生适配器",
-      "prior.r3": "主会话上下文保持稳定",
-      "prior.r3c1": "直接加载至主会话",
-      "prior.r3c2": "子 Agent 隔离",
-      "prior.r3c3": "独立运行器",
-      "prior.r3c4": "峰值中位数 14.7k",
-      "prior.r4": '宿主机 <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> 闸门',
-      "prior.r4c1": "仅安装期校验",
-      "prior.r4c2": "依赖 Agent 自检",
-      "prior.r4c3": "无本地测试冻结",
-      "prior.r4c4": "EXIT 5 · 零 API 密钥",
+      "prior.r1c1": "共享宿主机环境",
+      "prior.r1c2": "全局 / 仓库级 MCP 膨胀",
+      "prior.r1c3": "CI / 自定义容器",
+      "prior.r1c4": "$AGPKG_HOME · 0600 恢复",
+      "prior.r2": "主会话上下文稳定与工作区零残留",
+      "prior.r2c1": "80k–185k · 宿主机改动",
+      "prior.r2c2": "133k 峰值 · 30 个残留",
+      "prior.r2c3": "独立运行进程",
+      "prior.r2c4": "14.7k 平坦 · 0 原仓改动",
+      "prior.r3": '宿主机 <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> 闸门',
+      "prior.r3c1": "Agent 可原地改测试",
+      "prior.r3c2": "仓库内自检无物理隔离",
+      "prior.r3c3": "无本地测试冻结",
+      "prior.r3c4": "EXIT 5 · 零 API 密钥",
+      "prior.r4": "跨 Harness 原生子代理调度",
+      "prior.r4c1": "手动复制提示词",
+      "prior.r4c2": "常绑定单一工具",
+      "prior.r4c3": "自建 LLM 循环 / CI",
+      "prior.r4c4": "6 大原生适配 · 零守护进程",
       "prior.r5": "共享 worktree <code>FLOW.md</code> + WebUI 同步",
-      "prior.r5c1": "无流水线编排",
-      "prior.r5c2": "单次子 Agent",
-      "prior.r5c3": "无本地 WebUI 同步",
-      "prior.r5c4": "检查点 + 双向同步",
-      "prior.honest": "互补而非互斥——日常轻量编辑继续用 Skill，重型专业 Agent 任务交给 <code>agpkg</code> 隔离调度。",
+      "prior.r5c1": "多目标下质量退化",
+      "prior.r5c2": "单任务孤岛运行",
+      "prior.r5c3": "代码/YAML · 无本地同步",
+      "prior.r5c4": "检查点 + MD ⇄ WebUI 同步",
+      "prior.honest": "互补而非互斥——日常简单改动继续直接提示，重型或多阶段专业 Agent 流程交给 <code>agpkg</code> 隔离调度。",
       "prior.whenNot": "何时不该用 agpkg →",
-      "bench.divider": "深度可视化 · 效率象限 · FLOW.md 前沿 · 300 秒恢复 · 六维雷达",
+      "bench.divider": "深度可视化 · 效率象限 · FLOW.md 前沿 · 300 秒恢复 · 能力雷达",
       "bench.tabQuad": "效率象限 (8/8)",
       "bench.tabLolli": "8 仓库分布图",
       "bench.tabFlow": "FLOW.md 前沿",
@@ -420,8 +434,8 @@
       "bench.lolliShrink": "代码精简率 %",
       "bench.lolliDirty": "宿主机修改数",
       "bench.recIntro": "在严格的 <code>150s</code>/<code>180s</code> 超时上限下，4 个隔离用例按 fail-closed 机制安全中止；放宽至 <code>300s</code> 敏感性复测后，<strong>全部 4 个用例干净通过，0 残留且 0 宿主机修改</strong>。",
-      "radar.title": "6 大上游能力雷达（93 场同题三方实测）",
-      "radar.desc": "覆盖全部 6 个上游仓库的 0–100 归一化画像——自动平滑切换对比各方案（悬停或点击锁定）。",
+      "radar.title": "综合能力雷达（93 场同题三方实测）",
+      "radar.desc": "同屏叠加展示 Official、Direct 与 agpkg 在 0–100 归一化维度下的静态对比，一目了然。",
       "radar.all": "全部三方",
       "radar.official": "官方方案",
       "radar.direct": "直接提示",
@@ -450,10 +464,10 @@
       "arch.lSandbox": "OS 沙箱",
       "arch.lGate": "SHA-256 闸门",
       "arch.lFlow": "FLOW.md 引擎",
-      "pkg.kicker": "05 · 已集成专业 AGENT 生态",
-      "pkg.title": "六个开源专业 Agent，开箱即用",
-      "pkg.lead": "每个集成上游仓库均在 <code>$AGPKG_HOME</code> 内锁定精确 40 位 Git SHA，具备独立私有依赖且零全局配置文件改动。",
-      "pkg.catAll": "全部 (6)",
+      "pkg.kicker": "05 · 可扩展包注册表",
+      "pkg.title": "封装任意专业 Agent，附带开箱参考配方",
+      "pkg.lead": "<code>agpkg</code> 是通用的隔离子代理运行时——任意 GitHub 专业 Agent 仓库均可通过 5 个声明式文件编译进 <code>$AGPKG_HOME</code>，锁定 40 位 SHA 与私有 <code>.venv</code>。点击下方小卡片即可原地展开详情或访问原始仓库。",
+      "pkg.catAll": "全部",
       "pkg.tabGraph": "动态工作流拓扑",
       "pkg.tabRoles": "角色与隔离权限",
       "pkg.tabBench": "基准测试说明",
@@ -497,7 +511,7 @@
       "footer.lCap": "核心能力与隔离",
       "footer.lBench": "对比评测与定位",
       "footer.lArch": "FLOW.md 与架构",
-      "footer.lPkg": "6 个已集成 Agent",
+      "footer.lPkg": "参考包生态",
       "footer.colDocs": "文档",
       "footer.lDocArch": "架构设计 ↗",
       "footer.lDocBench": "基准测试报告 ↗",
@@ -1936,7 +1950,6 @@
       return `
         <button class="seg-pill ${on ? "active" : ""}" data-oc-id="${esc(item.id)}" role="tab" aria-selected="${on ? "true" : "false"}" type="button">
           <span>${esc(item.shortTab)}</span>
-          <span class="pill-progress" aria-hidden="true"></span>
         </button>
       `;
     }).join("");
@@ -1944,7 +1957,6 @@
     $$("[data-oc-id]", tabHost).forEach((btn) => {
       btn.addEventListener("click", () => {
         setOfficialCompare(btn.getAttribute("data-oc-id"));
-        if (ocCycle) ocCycle.reset();
       });
     });
   }
@@ -2022,23 +2034,124 @@
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
     renderOfficialComparison();
-    restartPillProgress($("#ocUpstreamTabs"));
   }
 
   buildOfficialCompareTabs();
   renderOfficialComparison();
   langListeners.push(() => renderOfficialComparison());
-  restartPillProgress($("#ocUpstreamTabs"));
 
-  const ocCycle = createAmbientCycle({
-    intervalMs: 5000,
-    container: $("#officialCompareCard"),
-    onStep: () => {
-      if (!OC_LIST.length) return;
-      const idx = OC_LIST.findIndex((x) => x.id === activeOcId);
-      setOfficialCompare(OC_LIST[(idx + 1) % OC_LIST.length].id);
+  // --- 4A-0. Always-Visible Upstream Alignment & 3-Way Comparison Table ---
+  const UPSTREAM_ALIGN_ROWS = [
+    {
+      repo: "NVlabs/nanolize",
+      url: "https://github.com/NVlabs/nanolize",
+      scope: "8 Table-1 repos",
+      scopeZh: "8 个 Table-1 仓库",
+      official: "−45.5% (8/8) · Paper −47.1% · Skill −22.1%",
+      direct: "−45.7% (7/8 · broke packaging)",
+      agpkg: "−52.0% (8/8 PASS)",
+      peak: "133.4k / 80.2k → 14.7k",
+      hygiene: "8/8 · 8/8 → 0/8 · 0 MCP",
     },
-  });
+    {
+      repo: "DAGroup-PKU/ResearchBoost-Agent",
+      url: "https://github.com/DAGroup-PKU/ResearchBoost-Agent",
+      scope: "6 kernels (100r)",
+      scopeZh: "6 个数值内核 (100r)",
+      official: "372.2× med (344.5× geo · 6/6)",
+      direct: "532.0× med (400.0× geo · 6/6)",
+      agpkg: "473.4× med (394.7× geo · 6/6)",
+      peak: "17.6k / 15.6k → 13.5k",
+      hygiene: "6/6 (3 deb) · 6/6 → 0/6",
+    },
+    {
+      repo: "codelion/openevolve",
+      url: "https://github.com/codelion/openevolve",
+      scope: "3 tasks · 8 iters",
+      scopeZh: "3 项任务 · 8 轮",
+      official: "70.59 (18.4× · 3/3)",
+      direct: "36.11 (2.0× · 3/3)",
+      agpkg: "70.91 (18.7× · 3/3)",
+      peak: "4.6k / 20.6k → 0 (5.1k eng)",
+      hygiene: "3/3 (6 deb) · 3/3 → 0/3",
+    },
+    {
+      repo: "OpenAutoCoder/Agentless",
+      url: "https://github.com/OpenAutoCoder/Agentless",
+      scope: "6 OSS bugs",
+      scopeZh: "6 个开源缺陷",
+      official: "6/6 (1 TO)",
+      direct: "6/6",
+      agpkg: "5/6 (150s) · 6/6 (300s)",
+      peak: "22.1k / 22.1k → 16.7k",
+      hygiene: "6/6 · 6/6 → 0/6",
+    },
+    {
+      repo: "trailofbits/skills",
+      url: "https://github.com/trailofbits/skills",
+      scope: "4 repos · 14 vulns",
+      scopeZh: "4 仓库 · 14 漏洞",
+      official: "0.93 F1 (3 TO · Claude-only)",
+      direct: "0.97 F1 (1 FP)",
+      agpkg: "0.92 comp · 0.897 F1 (300s · 6 harnesses)",
+      peak: "40.6k / 16.3k → 16.0k",
+      hygiene: "11 skills · 0 → 0 bloat",
+    },
+    {
+      repo: "oraios/serena",
+      url: "https://github.com/oraios/serena",
+      scope: "4 LSP refactors",
+      scopeZh: "4 项 LSP 重构",
+      official: "4/4 (110 LSP · 21 MCP)",
+      direct: "4/4 (0 LSP)",
+      agpkg: "3/4 (180s) · 4/4 (300s · 123 LSP)",
+      peak: "37.9k / 27.0k → 20.4k",
+      hygiene: "4/4 (20 deb) · 4/4 → 0/4",
+    },
+  ];
+
+  function renderUpstreamAlignmentTable() {
+    const tbl = $("#upstreamAlignmentTable");
+    if (!tbl) return;
+    const zh = currentLang === "zh";
+    tbl.innerHTML = `
+      <thead>
+        <tr>
+          <th>${zh ? "原始上游仓库" : "Upstream Repo"}</th>
+          <th>${zh ? "官方仓库 / 公开基线" : "Official Repo / Baseline"}</th>
+          <th>${zh ? "Direct 直接提示" : "Direct Prompt"}</th>
+          <th>${zh ? "agpkg（隔离子代理）" : "agpkg (Isolated)"}</th>
+          <th>${zh ? "主会话峰值 (Off / Dir → agpkg)" : "Main Peak (Off / Dir → agpkg)"}</th>
+          <th>${zh ? "校验前宿主机改动 / 残留" : "Host Edits / Debris"}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${UPSTREAM_ALIGN_ROWS.map((r) => `
+          <tr>
+            <td>
+              <a class="align-repo-link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.repo)} ↗</a>
+              <div class="align-repo-scope mono">${esc(zh ? r.scopeZh : r.scope)}</div>
+            </td>
+            <td class="mono">${esc(r.official)}</td>
+            <td class="mono">${esc(r.direct)}</td>
+            <td class="mono align-agpkg-cell">${esc(r.agpkg)}</td>
+            <td class="mono">${esc(r.peak)}</td>
+            <td class="mono">${esc(r.hygiene)}</td>
+          </tr>
+        `).join("")}
+        <tr class="is-highlight">
+          <td><strong>${zh ? "31 题汇总（93 场）" : "Aggregate (31/arm)"}</strong></td>
+          <td class="mono">${zh ? "30 残留 · 83 主会话 MCP" : "30 debris · 83 main MCP"}</td>
+          <td class="mono">${zh ? "17 残留 · 27/31 原仓改动" : "17 debris · 27/31 host mut"}</td>
+          <td class="mono align-agpkg-cell"><strong>${zh ? "对齐上游 · 300s 全恢复" : "Upstream parity · 4/4 at 300s"}</strong></td>
+          <td class="mono"><strong>${zh ? "稳定 0–20.4k" : "Flat 0–20.4k"}</strong></td>
+          <td class="mono align-agpkg-cell"><strong>0/31 · 0 debris · 0 MCP</strong></td>
+        </tr>
+      </tbody>
+    `;
+  }
+  renderUpstreamAlignmentTable();
+  langListeners.push(() => renderUpstreamAlignmentTable());
 
   const QUADRANT_POINTS = [
     {
@@ -2531,43 +2644,13 @@
   renderFlowFrontier();
   renderRecoveryTimeline();
 
-  createAmbientCycle({
-    intervalMs: 3800,
-    container: $("#benchmarkObservatory"),
-    onStep: () => {
-      if (activeBenchView === "quadrant") {
-        const order = ["agpkg", "skill", "official", "direct"];
-        const idx = order.indexOf(selectedQuadId);
-        selectedQuadId = order[(idx + 1) % order.length];
-        renderQuadrant();
-      } else if (activeBenchView === "lollipop") {
-        const repos = DATA.benchmarks.table1Repos8 || [];
-        if (repos.length) {
-          activeLolliRowIdx = (activeLolliRowIdx + 1) % repos.length;
-          renderLollipop();
-        }
-      } else if (activeBenchView === "flow") {
-        const pts = (DATA.benchmarks.flowFrontier && DATA.benchmarks.flowFrontier.points) || [];
-        if (pts.length) {
-          const idx = pts.findIndex((p) => p.id === selectedFlowPtId);
-          selectedFlowPtId = pts[(idx + 1) % pts.length].id;
-          renderFlowFrontier();
-        }
-      }
-    },
-  });
-
-  // --- 4B. Smooth Auto-Morphing 6-Axis Capability Radar + 6-Upstream Meters ---
-  const RADAR_ARM_ORDER = ["all", "agpkg", "official", "direct"];
-  let activeRadarArm = "all";
-  let radarMorphRaf = null;
-  let radarDisplayedVals = null;
-
-  function renderRadar(animateMorph = false) {
+  // --- 4B. Static 3-Arm Capability Radar + Upstream Peak Meters (No Gratuitous Switching) ---
+  function renderRadar() {
     const host = $("#radarSvgHost");
     const summaryEl = $("#radarArmSummary");
     const formulaGrid = $("#radarFormulaGrid");
     if (!host) return;
+    const zh = currentLang === "zh";
     const { axes, arms } = DATA.radarData;
     const cx = 230, cy = 195, maxR = 128;
     const angleFor = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
@@ -2578,98 +2661,42 @@
     };
     const polyPath = (vals) => vals.map((v, i) => pt(i, v).map((n) => n.toFixed(1)).join(",")).join(" ");
     const armColors = { agpkg: "#10B981", official: "#F59E0B", direct: "#2563EB" };
+    const list = [arms.official, arms.direct, arms.agpkg];
 
-    // Build static SVG grid once, then smoothly morph polygons/vertices!
-    if (!host.dataset.svgInit) {
-      host.dataset.svgInit = "1";
-      host.innerHTML = `
-        <svg viewBox="0 0 460 390" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="6-axis capability radar across 93 matched runs">
-          ${[20, 40, 60, 80, 100].map((lvl) => `
-            <polygon points="${polyPath(axes.map(() => lvl))}" fill="${lvl === 100 ? "var(--canvas)" : "none"}" stroke="var(--hairline)" stroke-width="1.1"/>
-          `).join("")}
+    host.innerHTML = `
+      <svg viewBox="0 0 460 390" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="6-axis capability radar comparing Official, Direct, and agpkg across 93 matched runs">
+        ${[20, 40, 60, 80, 100].map((lvl) => `
+          <polygon points="${polyPath(axes.map(() => lvl))}" fill="${lvl === 100 ? "var(--canvas)" : "none"}" stroke="var(--hairline)" stroke-width="1.1"/>
+        `).join("")}
 
-          ${axes.map((ax, i) => {
-            const [x2, y2] = pt(i, 100);
-            const [lx, ly] = pt(i, 121);
-            const anchor = Math.abs(lx - cx) < 16 ? "middle" : lx > cx ? "start" : "end";
-            return `
-              <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="var(--hairline)"/>
-              <text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="700" fill="var(--ink-secondary)">${esc(ax.label)}</text>
-            `;
-          }).join("")}
-
-          <g id="radarDynamicLayer"></g>
-        </svg>
-      `;
-    }
-
-    const layer = $("#radarDynamicLayer", host);
-    const drawAllArms = () => {
-      if (!layer) return;
-      const list = [arms.official, arms.direct, arms.agpkg];
-      layer.innerHTML = list.map((arm) => {
-        const c = armColors[arm.id] || arm.color;
-        const pts = polyPath(arm.values);
-        return `
-          <polygon points="${pts}" fill="${c}" fill-opacity="${arm.id === "agpkg" ? 0.22 : 0.12}" stroke="${c}" stroke-width="${arm.id === "agpkg" ? 2.8 : 2}" stroke-dasharray="${arm.dash || ""}"/>
-          ${arm.values.map((v, i) => {
-            const [vx, vy] = pt(i, v);
-            return `<circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${arm.id === "agpkg" ? 4.8 : 3.5}" fill="${c}" stroke="var(--surface)" stroke-width="1.8"/>`;
-          }).join("")}
-        `;
-      }).join("");
-      radarDisplayedVals = [...arms.agpkg.values];
-    };
-
-    const drawSingleMorph = (vals, arm) => {
-      if (!layer) return;
-      const c = armColors[arm.id] || arm.color;
-      layer.innerHTML = `
-        <polygon points="${polyPath(vals)}" fill="${c}" fill-opacity="0.22" stroke="${c}" stroke-width="2.8" stroke-dasharray="${arm.dash || ""}"/>
-        ${vals.map((v, i) => {
-          const [vx, vy] = pt(i, v);
-          return `<circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="4.8" fill="${c}" stroke="var(--surface)" stroke-width="1.8"/>`;
+        ${axes.map((ax, i) => {
+          const [x2, y2] = pt(i, 100);
+          const [lx, ly] = pt(i, 121);
+          const anchor = Math.abs(lx - cx) < 16 ? "middle" : lx > cx ? "start" : "end";
+          return `
+            <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="var(--hairline)"/>
+            <text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" font-family="Plus Jakarta Sans, sans-serif" font-size="11.5" font-weight="700" fill="var(--ink-secondary)">${esc(ax.label)}</text>
+          `;
         }).join("")}
-      `;
-    };
 
-    if (radarMorphRaf) {
-      cancelAnimationFrame(radarMorphRaf);
-      radarMorphRaf = null;
-    }
-
-    if (activeRadarArm === "all") {
-      drawAllArms();
-    } else {
-      const targetArm = arms[activeRadarArm] || arms.agpkg;
-      const targetVals = targetArm.values;
-      if (!animateMorph || reducedMotion() || !radarDisplayedVals) {
-        radarDisplayedVals = [...targetVals];
-        drawSingleMorph(targetVals, targetArm);
-      } else {
-        const fromVals = [...radarDisplayedVals];
-        const startTs = performance.now();
-        const dur = 440;
-        const tick = (now) => {
-          const rawT = Math.min(1, (now - startTs) / dur);
-          const ease = 1 - Math.pow(1 - rawT, 3);
-          const cur = fromVals.map((fv, i) => fv + (targetVals[i] - fv) * ease);
-          radarDisplayedVals = cur;
-          drawSingleMorph(cur, targetArm);
-          if (rawT < 1) {
-            radarMorphRaf = requestAnimationFrame(tick);
-          } else {
-            radarMorphRaf = null;
-          }
-        };
-        radarMorphRaf = requestAnimationFrame(tick);
-      }
-    }
+        ${list.map((arm) => {
+          const c = armColors[arm.id] || arm.color;
+          const pts = polyPath(arm.values);
+          return `
+            <polygon points="${pts}" fill="${c}" fill-opacity="${arm.id === "agpkg" ? 0.22 : 0.10}" stroke="${c}" stroke-width="${arm.id === "agpkg" ? 2.8 : 2}" stroke-dasharray="${arm.dash || ""}"/>
+            ${arm.values.map((v, i) => {
+              const [vx, vy] = pt(i, v);
+              return `<circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${arm.id === "agpkg" ? 4.8 : 3.4}" fill="${c}" stroke="var(--surface)" stroke-width="1.8"/>`;
+            }).join("")}
+          `;
+        }).join("")}
+      </svg>
+    `;
 
     if (summaryEl) {
-      summaryEl.textContent = activeRadarArm === "all"
-        ? "Comparing all 3 arms across 93 matched runs: agpkg maximizes bounded context (93), workspace hygiene (100), zero MCP bloat (100), multi-stage speedup (100), and 4-harness portability (100)."
-        : arms[activeRadarArm].summary;
+      summaryEl.textContent = zh
+        ? "三方同屏对比（93 场同题实测）：agpkg 在上下文控制（93）、工作区零污染（100）、零主会话 MCP 膨胀（100）、多阶段流水线增益（100）与跨端移植（100）均达最高分，同时保持与上游一致的任务质量。"
+        : "All 3 arms overlaid across 93 matched runs: agpkg maximizes bounded context (93), zero workspace debris (100), zero MCP bloat (100), multi-stage gain (100), and cross-harness portability (100) while matching upstream task quality.";
     }
     if (formulaGrid && !formulaGrid.dataset.built) {
       formulaGrid.dataset.built = "1";
@@ -2718,31 +2745,8 @@
     }).join("");
   }
 
-  function setRadarArm(arm, animateMorph = true) {
-    activeRadarArm = arm;
-    $$("[data-arm]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-arm") === arm));
-    renderRadar(animateMorph);
-    restartPillProgress($("#radarArmPills"));
-  }
-
-  const radarExplorer = $("#radar-explorer");
-  const radarCycle = createAmbientCycle({
-    intervalMs: 4500,
-    container: radarExplorer,
-    onStep: () => {
-      const idx = RADAR_ARM_ORDER.indexOf(activeRadarArm);
-      setRadarArm(RADAR_ARM_ORDER[(idx + 1) % RADAR_ARM_ORDER.length], true);
-    },
-  });
-
-  $$("[data-arm]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setRadarArm(btn.getAttribute("data-arm"), true);
-      radarCycle.reset();
-    });
-  });
-  renderRadar(false);
-  restartPillProgress($("#radarArmPills"));
+  renderRadar();
+  langListeners.push(() => renderRadar());
   renderUpstreamMeters();
 
   // --- 4D. Collapsible Raw Numeric Tables ---
@@ -3395,7 +3399,7 @@
   langListeners.push(() => renderBlueprintAndFlow());
 
   // =========================================================================
-  // 8. CHAPTER 6 · 6 INTEGRATED UPSTREAM SPECIALIST AGENTS (UNIFIED owner/repo)
+  // 8. CHAPTER 6 · EXTENSIBLE REFERENCE PACKAGES (COMPACT CLICK-TO-EXPAND CARDS)
   // =========================================================================
   const PKG_EMBLEMS = {
     nanolize: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 7L12 3L20 7L12 11L4 7Z" fill="#10B981" opacity="0.25" stroke="#10B981" stroke-width="1.8"/><path d="M4 12L12 16L20 12" stroke="#059669" stroke-width="1.8" stroke-linecap="round"/><path d="M4 17L12 21L20 17" stroke="#6366F1" stroke-width="1.8" stroke-linecap="round"/></svg>`,
@@ -3406,14 +3410,13 @@
     serena: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="6" height="6" rx="1.8" fill="#6366F1" opacity="0.25" stroke="#4F46E5" stroke-width="1.7"/><rect x="14" y="4" width="6" height="6" rx="1.8" stroke="#0284C7" stroke-width="1.7"/><rect x="9" y="14" width="6" height="6" rx="1.8" fill="#10B981" opacity="0.25" stroke="#10B981" stroke-width="1.7"/><path d="M10 7H14M12 10V14" stroke="#6366F1" stroke-width="1.6"/></svg>`,
   };
 
-  let activePkgId = DATA.agents[0].id;
+  let expandedPkgId = null;
   let activePkgCat = "all";
-  let activeWfMode = "dual";
-  let activeWfStep = 0;
 
   function renderPackageCards() {
     const grid = $("#pkgCardsGrid");
     if (!grid) return;
+    const zh = currentLang === "zh";
     const filtered = DATA.agents.filter((a) => {
       if (activePkgCat === "all") return true;
       return a.category === activePkgCat;
@@ -3423,196 +3426,73 @@
       const catKey = a.category;
       const catLabel = a.categoryLabel || a.category.toUpperCase();
       const shortSha = a.upstreamRef ? a.upstreamRef.slice(0, 8) : "";
-      const on = a.id === activePkgId;
+      const isOpen = a.id === expandedPkgId;
+      const repoUrl = a.upstreamRepo || "https://github.com/Aziily/agpkg";
+      const treeUrl = a.upstreamRepo && a.upstreamRef ? `${a.upstreamRepo}/tree/${a.upstreamRef}` : repoUrl;
+      const runCmd = `agpkg install ${a.shortName} && agpkg run ${a.shortName} --target . --task "${a.sampleTask}"`;
+
       return `
-        <button class="pkg-card ${on ? "active" : ""}" data-pkg-id="${esc(a.id)}" role="option" aria-selected="${on ? "true" : "false"}" type="button">
+        <article class="pkg-card ${isOpen ? "is-expanded" : ""}" data-pkg-card="${esc(a.id)}">
           <div class="pkg-card-top">
             <span class="pkg-emblem" aria-hidden="true">${PKG_EMBLEMS[a.id] || PKG_EMBLEMS.nanolize}</span>
-            <span class="pkg-cat-pill mono cat-${esc(catKey)}">${esc(catLabel)}</span>
+            <div class="pkg-top-right">
+              <span class="pkg-cat-pill mono cat-${esc(catKey)}">${esc(catLabel)}</span>
+              <a class="pkg-repo-link mono" href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${zh ? "访问原始上游仓库" : "Open upstream repository"}">Repo ↗</a>
+            </div>
           </div>
-          <div class="pkg-card-name">${esc(a.name)}</div>
-          <div class="pkg-card-desc">${esc(a.summary)}</div>
-          <div class="pkg-card-foot mono">
-            <span class="pkg-sha-tag">@${esc(shortSha)}</span>
-            <span>${a.roles.length} roles · ${a.readonlyOnly ? "RO" : "RO/RW"}</span>
-            <span>${on ? "Inspecting ●" : "Inspect →"}</span>
-          </div>
-        </button>
+
+          <button class="pkg-card-trigger" data-pkg-toggle="${esc(a.id)}" type="button" aria-expanded="${isOpen ? "true" : "false"}">
+            <div class="pkg-card-name">${esc(a.name)}</div>
+            <div class="pkg-card-desc">${esc(a.summary)}</div>
+            <div class="pkg-card-foot mono">
+              <span class="pkg-sha-tag">@${esc(shortSha)}</span>
+              <span>${a.roles.length} roles · ${a.readonlyOnly ? "RO" : "RO/RW"}</span>
+              <span class="pkg-expand-cue">${isOpen ? (zh ? "收起 ▴" : "Collapse ▴") : (zh ? "展开详情 ▾" : "Details ▾")}</span>
+            </div>
+          </button>
+
+          ${isOpen ? `
+            <div class="pkg-expand-body">
+              <div class="pkg-expand-chips mono">
+                <span class="meta-chip">${esc(a.workspaceMode)}</span>
+                <span class="meta-chip">${esc(a.mcp.length ? a.mcp[0] : "0 MCP tools")}</span>
+                <a class="sha-link" href="${esc(treeUrl)}" target="_blank" rel="noopener">SHA ${esc(shortSha)} ↗</a>
+              </div>
+              <div class="pkg-roles-mini mono">
+                ${a.roles.map((r) => `<span class="pkg-role-pill ${r.readonly ? "is-ro" : "is-rw"}">@${esc(r.id)} <em>${r.readonly ? "RO" : "RW"}</em></span>`).join("")}
+              </div>
+              <p class="pkg-expand-bench">${esc(a.benchmarkNote)}</p>
+              <div class="pkg-inline-cmd">
+                <pre class="mono"><code id="pkgCmd-${esc(a.id)}">${esc(runCmd)}</code></pre>
+                <button class="copy-chip" type="button" data-copy-target="pkgCmd-${esc(a.id)}" data-default-label="${esc(t("ui.copy"))}">${esc(t("ui.copy"))}</button>
+              </div>
+            </div>
+          ` : ""}
+        </article>
       `;
     }).join("");
 
-    $$("[data-pkg-id]", grid).forEach((btn) => {
+    $$("[data-pkg-toggle]", grid).forEach((btn) => {
       btn.addEventListener("click", () => {
-        activePkgId = btn.getAttribute("data-pkg-id");
-        activeWfStep = 0;
+        const id = btn.getAttribute("data-pkg-toggle");
+        expandedPkgId = expandedPkgId === id ? null : id;
         renderPackageCards();
-        renderPackageSpotlight();
       });
     });
-  }
 
-  function renderWorkflowGraphSvg(agent) {
-    const svgHost = $("#wfSvgHost");
-    const mobileList = $("#wfMobileSteps");
-    const titleEl = $("#wfStepTitle");
-    const descEl = $("#wfStepDesc");
-    const counterEl = $("#wfStepCounter");
-    if (!svgHost) return;
-    const noAnim = reducedMotion();
-
-    const upSteps = agent.upstreamFlow || [];
-    const agSteps = agent.agpkgFlow || [];
-    const total = activeWfMode === "upstream" ? upSteps.length : agSteps.length;
-    if (activeWfStep >= total) activeWfStep = 0;
-
-    const showUp = activeWfMode === "dual" || activeWfMode === "upstream";
-    const showAg = activeWfMode === "dual" || activeWfMode === "agpkg";
-    const W = 1020;
-    const H = activeWfMode === "dual" ? 272 : 140;
-
-    const clipLabel = (str, max) => str.length <= max ? str : str.slice(0, max - 1).trimEnd() + "…";
-
-    const renderLane = (steps, yTop, laneTag, isAgLane) => {
-      const n = steps.length;
-      const gap = 20;
-      const cardW = Math.min(234, (W - 40 - gap * (n - 1)) / n);
-      const startX = (W - (cardW * n + gap * (n - 1))) / 2;
-      const toneFor = (t) => t === "verify" ? "#10B981" : t === "firewall" ? "#F59E0B" : t === "ro" ? "#0284C7" : "#6366F1";
-
-      let out = `<text x="${startX}" y="${yTop - 10}" font-family="JetBrains Mono, monospace" font-size="9.6" font-weight="700" fill="${isAgLane ? "var(--accent-verify)" : "var(--ink-muted)"}">${esc(laneTag)}</text>`;
-
-      // Connectors with animated packets
-      for (let i = 0; i < n - 1; i++) {
-        const x1 = startX + i * (cardW + gap) + cardW;
-        const x2 = startX + (i + 1) * (cardW + gap);
-        const ym = yTop + 44;
-        const pid = `wf-${isAgLane ? "a" : "u"}-${i}`;
-        out += `<path id="${pid}" d="M ${x1} ${ym} C ${x1 + 10} ${ym}, ${x2 - 10} ${ym}, ${x2} ${ym}" stroke="${isAgLane ? "#10B981" : "var(--border)"}" stroke-width="2" opacity="0.78"/>`;
-        if (!noAnim && isAgLane) {
-          out += `<circle r="3.6" fill="#10B981"><animateMotion dur="1.7s" repeatCount="indefinite" begin="${(-i * 0.45).toFixed(2)}s"><mpath href="#${pid}"/></animateMotion></circle>`;
+    $$("[data-copy-target]", grid).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetEl = document.getElementById(btn.getAttribute("data-copy-target"));
+        if (!targetEl) return;
+        const txt = targetEl.textContent || "";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => {
+            btn.textContent = t("ui.copied");
+            setTimeout(() => { btn.textContent = t("ui.copy"); }, 1400);
+          }).catch(() => {});
         }
-      }
-
-      // Stage Cards
-      steps.forEach((st, i) => {
-        const x = startX + i * (cardW + gap);
-        const on = i === activeWfStep && (isAgLane || activeWfMode === "upstream");
-        const c = toneFor(st.type);
-        out += `
-          <g class="wf-stage-node" data-wf-idx="${i}" style="cursor:pointer;" transform="translate(${x}, ${yTop})">
-            ${on ? `<rect x="-4" y="-4" width="${cardW + 8}" height="96" rx="18" fill="${c}" opacity="0.12"/>` : ""}
-            <rect x="0" y="0" width="${cardW}" height="88" rx="14" fill="var(--svg-card-fill)" stroke="${on ? c : "var(--border)"}" stroke-width="${on ? 2.4 : 1.2}"/>
-            <rect x="10" y="10" width="56" height="18" rx="6" fill="${c}" opacity="0.14"/>
-            <text x="38" y="22.5" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8.6" font-weight="700" fill="${c}">${esc(st.type.toUpperCase())}</text>
-            <text x="${cardW - 12}" y="22.5" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="var(--ink-quiet)">0${i + 1}</text>
-            <text x="12" y="49" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="800" fill="var(--ink)">${esc(clipLabel(st.title, 26))}</text>
-            <text x="12" y="69" font-family="JetBrains Mono, monospace" font-size="9.2" fill="var(--ink-muted)">${esc(clipLabel(st.role, 29))}</text>
-          </g>
-        `;
-      });
-      return out;
-    };
-
-    svgHost.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Animated workflow stage graph for ${esc(agent.name)}">
-        ${showUp ? renderLane(upSteps, 28, "UPSTREAM WORKFLOW LOGIC", false) : ""}
-        ${showAg ? renderLane(agSteps, activeWfMode === "dual" ? 156 : 28, "AGPKG ISOLATED EXECUTION BOUNDARY", true) : ""}
-      </svg>
-    `;
-
-    $$(".wf-stage-node", svgHost).forEach((el) => {
-      el.addEventListener("click", () => {
-        activeWfStep = Number(el.getAttribute("data-wf-idx") || 0);
-        renderWorkflowGraphSvg(agent);
       });
     });
-
-    const activeSteps = activeWfMode === "upstream" ? upSteps : agSteps;
-    const cur = activeSteps[activeWfStep] || activeSteps[0];
-    if (titleEl && cur) titleEl.textContent = `${cur.title} · ${cur.role}`;
-    if (descEl && cur) descEl.textContent = cur.desc;
-    if (counterEl) counterEl.textContent = `${activeWfStep + 1} / ${activeSteps.length}`;
-
-    if (mobileList) {
-      mobileList.innerHTML = activeSteps.map((s, i) => `
-        <li style="padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid ${i === activeWfStep ? "var(--glow-verify)" : "var(--hairline)"};">
-          <strong style="font-size:13.5px;">0${i + 1} · ${esc(s.title)}</strong>
-          <div style="font-size:12px;color:var(--ink-secondary);margin-top:3px;">${esc(s.desc)}</div>
-        </li>
-      `).join("");
-    }
-  }
-
-  function renderPackageSpotlight() {
-    const agent = DATA.agents.find((a) => a.id === activePkgId) || DATA.agents[0];
-    if (!agent) return;
-
-    const emb = $("#studioEmblem");
-    if (emb) emb.innerHTML = PKG_EMBLEMS[agent.id] || PKG_EMBLEMS.nanolize;
-    const nameEl = $("#studioName"), tierEl = $("#studioTier"), coordEl = $("#studioCoord"), sumEl = $("#studioSummary");
-    if (nameEl) nameEl.textContent = agent.name;
-    if (tierEl) tierEl.textContent = agent.tier;
-    if (coordEl) coordEl.textContent = agent.coord;
-    if (sumEl) sumEl.textContent = agent.summary;
-
-    const upWrap = $("#studioUpstreamLinkWrap");
-    if (upWrap) {
-      if (agent.upstreamRepo && agent.upstreamRef) {
-        upWrap.innerHTML = `<a class="sha-link mono" href="${esc(agent.upstreamRepo)}/tree/${esc(agent.upstreamRef)}" target="_blank" rel="noopener" title="${esc(agent.upstreamRef)}">GitHub SHA: ${esc(agent.upstreamRef.slice(0, 8))}… ↗</a>`;
-      } else {
-        upWrap.innerHTML = `<span class="sha-link mono">Pinned Specialist Package</span>`;
-      }
-    }
-
-    const metaGrid = $("#studioMetaGrid");
-    if (metaGrid) {
-      metaGrid.innerHTML = [
-        agent.workspaceMode,
-        agent.sandbox,
-        agent.mcp.length ? agent.mcp[0] : "0 MCP tools",
-      ].map((m) => `<span class="meta-chip">${esc(m)}</span>`).join("");
-    }
-
-    const whyEl = $("#studioWhyAgpkg");
-    if (whyEl) whyEl.textContent = agent.whyAgpkg;
-    const benchEl = $("#studioBenchmark");
-    if (benchEl) benchEl.textContent = agent.benchmarkNote;
-
-    const rolesTbl = $("#studioRolesTable");
-    if (rolesTbl) {
-      rolesTbl.innerHTML = `
-        <thead><tr><th>Phase</th><th>Role</th><th>Mode</th><th>Runner</th><th>Cards</th><th>Purpose</th></tr></thead>
-        <tbody>
-          ${agent.roles.map((r) => `
-            <tr>
-              <td class="mono">P${r.phase}</td>
-              <td class="mono"><strong>@${esc(r.id)}</strong></td>
-              <td class="mono">${r.readonly ? "RO" : "RW"}</td>
-              <td class="mono">${esc(r.runner)}</td>
-              <td class="mono">${r.skills}</td>
-              <td>${esc(r.desc)}</td>
-            </tr>
-          `).join("")}
-        </tbody>`;
-    }
-
-    // Install & Run Command (explicitly suppress apply for RO-only packages!)
-    const cmdCode = $("#studioCmdCode");
-    const cmdHead = $("#studioCmdHeading");
-    if (cmdHead) cmdHead.textContent = agent.readonlyOnly ? "INSTALL & RUN (READ-ONLY AUDIT · NO APPLY NEEDED)" : "INSTALL, RUN & EXPLICIT APPLY";
-    if (cmdCode) {
-      const lines = [
-        `agpkg install ${agent.shortName}`,
-        `agpkg run ${agent.shortName} --target . --task "${agent.sampleTask}"`,
-      ];
-      if (!agent.readonlyOnly) {
-        lines.push(`# Verify passed on host? Apply explicitly:`);
-        lines.push(`agpkg apply "<run_id>" --branch feat/${agent.shortName}`);
-      }
-      cmdCode.textContent = lines.join("\n");
-    }
-
-    renderWorkflowGraphSvg(agent);
   }
 
   $$("[data-pkg-cat]").forEach((btn) => {
@@ -3623,48 +3503,8 @@
     });
   });
 
-  $$("[data-pkg-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = btn.getAttribute("data-pkg-tab");
-      $$("[data-pkg-tab]").forEach((b) => {
-        const on = b === btn;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      $$("[data-pkg-pane]").forEach((p) => p.classList.toggle("active", p.getAttribute("data-pkg-pane") === tab));
-      const wfCtrl = $("#wfToolbarControls");
-      if (wfCtrl) wfCtrl.style.display = tab === "workflow" ? "flex" : "none";
-    });
-  });
-
-  $$("[data-mode]", $("#wfViewModeGroup") || document).forEach((btn) => {
-    btn.addEventListener("click", () => {
-      activeWfMode = btn.getAttribute("data-mode");
-      $$("[data-mode]", $("#wfViewModeGroup")).forEach((b) => b.classList.toggle("active", b === btn));
-      const agent = DATA.agents.find((a) => a.id === activePkgId) || DATA.agents[0];
-      renderWorkflowGraphSvg(agent);
-    });
-  });
-
-  const pkgSpotlightPanel = $("#workflowStudioPanel");
-  const wfStageCycle = createAmbientCycle({
-    intervalMs: 3200,
-    container: pkgSpotlightPanel,
-    onStep: () => {
-      const wfPane = $('[data-pkg-pane="workflow"]');
-      if (!wfPane || !wfPane.classList.contains("active")) return;
-      const agent = DATA.agents.find((a) => a.id === activePkgId) || DATA.agents[0];
-      if (!agent) return;
-      const len = activeWfMode === "upstream" ? agent.upstreamFlow.length : agent.agpkgFlow.length;
-      if (len > 1) {
-        activeWfStep = (activeWfStep + 1) % len;
-        renderWorkflowGraphSvg(agent);
-      }
-    },
-  });
-
   renderPackageCards();
-  renderPackageSpotlight();
+  langListeners.push(() => renderPackageCards());
 
   // =========================================================================
   // 9. CHAPTER 7 · QUICKSTART TABS
@@ -3712,7 +3552,8 @@
     { title: "Visual Capabilities (Bento)", sub: "$AGPKG_HOME, 6-Harness Fan-Out, SHA-256 Vault, FLOW.md", kind: "Section", action: () => { location.hash = "#capabilities"; } },
     { title: "Context-Isolation Arena", sub: "pypa/packaging 128k side-by-side comparison", kind: "Section", action: () => { location.hash = "#mental-model"; } },
     { title: "Comparison with Official", sub: "Official vs Skill vs Direct vs agpkg · Quadrant, FLOW Frontier, 300s, Radar", kind: "Section", action: () => { location.hash = "#benchmarks"; } },
-    { title: "Why agpkg? Prior-Art Positioning", sub: "Skills / APM · Native Worktree · Workflow DSL vs agpkg", kind: "Section", action: () => { location.hash = "#prior-art"; } },
+    { title: "Why agpkg? Comparison Matrix", sub: "Direct Prompt · Official Repo / Plugin · Workflow / Flow Framework vs agpkg", kind: "Section", action: () => { location.hash = "#prior-art"; } },
+    { title: "Original Repo Alignment Table", sub: "Side-by-side 3-way parity across upstream repos", kind: "Section", action: () => { location.hash = "#upstreamAlignmentCard"; } },
     { title: "FLOW.md & Bidirectional WebUI Sync", sub: "agpkg flow sync · custom/markdown/*.flow.md ⇄ custom/webui/*.html", kind: "Section", action: () => { location.hash = "#architecture"; } },
     { title: "5-File Declarative Package Blueprint", sub: "agpkg.toml, upstream.lock, install.sh, workflow.md, prompts/", kind: "Section", action: () => { location.hash = "#authoringBlueprint"; } },
     { title: "Real Run Artifact & Verified Diff", sub: "agpkg run + agpkg verify + agpkg apply --branch feat/nanolize", kind: "Section", action: () => { location.hash = "#realRunArtifact"; } },
@@ -3722,11 +3563,10 @@
       sub: `${a.coord} · @${a.upstreamRef.slice(0, 8)} · ${a.tier}`,
       kind: a.categoryLabel || "Specialist",
       action: () => {
-        activePkgId = a.id;
+        expandedPkgId = a.id;
         activePkgCat = "all";
         $$("[data-pkg-cat]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-pkg-cat") === "all"));
         renderPackageCards();
-        renderPackageSpotlight();
         const el = $("#packages");
         if (el) el.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" });
       },

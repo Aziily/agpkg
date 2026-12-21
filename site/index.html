@@ -101,7 +101,7 @@
           <a class="mobile-nav-link" href="#capabilities" data-i18n="mob.capabilities">Capabilities &amp; Isolation</a>
           <a class="mobile-nav-link" href="#benchmarks" data-i18n="mob.benchmarks">Comparison &amp; Positioning</a>
           <a class="mobile-nav-link" href="#architecture" data-i18n="mob.architecture">FLOW.md &amp; Architecture</a>
-          <a class="mobile-nav-link" href="#packages" data-i18n="mob.packages">Integrated Agents (6)</a>
+          <a class="mobile-nav-link" href="#packages" data-i18n="mob.packages">Reference Packages</a>
           <a class="mobile-nav-link" href="#quickstart" data-i18n="mob.quickstart">Real Artifact &amp; Quickstart</a>
         </nav>
         <div class="mobile-drawer-actions">
@@ -439,7 +439,7 @@
             </div>
             <h2 class="chapter-title" data-i18n="bench.title">Official vs Skill vs Direct vs agpkg</h2>
             <p class="chapter-lead" data-i18n="bench.lead">
-              Measured side-by-side across six upstream specialist repos — keeping main-session context flat and your host checkout untouched until explicit apply.
+              Measured side-by-side against original upstream repositories and direct prompting — keeping main-session context flat and your host checkout untouched until explicit apply.
             </p>
           </div>
           <div class="chapter-links mono">
@@ -459,8 +459,8 @@
                 <span class="oc-scope-pill mono" id="ocScopePill">8/8 Table-1 pure-Python repos · median · deepseek-flash</span>
               </div>
             </div>
-            <div class="seg-pills compact has-progress oc-tabs" id="ocUpstreamTabs" role="tablist" aria-label="Select upstream comparison">
-              <!-- 6 upstream tabs injected by app.js -->
+            <div class="seg-pills compact oc-tabs" id="ocUpstreamTabs" role="tablist" aria-label="Select upstream comparison">
+              <!-- upstream tabs injected by app.js -->
             </div>
           </div>
 
@@ -475,13 +475,29 @@
           </div>
         </div>
 
-        <!-- 3B. NEW VISUAL BLOCK B · "Why agpkg?" Prior-Art Visual Positioning Matrix -->
-        <div class="prior-art-card" id="prior-art" aria-label="Why agpkg prior-art positioning matrix">
+        <!-- 3A-2. Upstream Alignment & 3-Way Comparison Table -->
+        <div class="align-table-card" id="upstreamAlignmentCard" aria-label="Upstream alignment and 3-way comparison table">
           <div class="prior-art-head">
             <div>
-              <span class="bento-badge mono" data-i18n="prior.kicker">ECOSYSTEM POSITIONING · PRIOR ART</span>
+              <span class="bento-badge mono" data-i18n="align.kicker">UPSTREAM ALIGNMENT · 3-WAY SUMMARY</span>
+              <h3 class="card-sub-title" data-i18n="align.title">Original Repo Alignment &amp; Isolation Parity</h3>
+              <p class="card-sub-desc" data-i18n="align.desc">Direct side-by-side results comparing each original upstream repository, Direct prompting, and agpkg isolated subagent runs (deepseek-flash).</p>
+            </div>
+            <a class="prior-doc-link mono" href="https://github.com/Aziily/agpkg/blob/main/docs/benchmarks/BENCHMARKS.md" target="_blank" rel="noopener" data-i18n="bench.linkReport">Full Report ↗</a>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table align-table" id="upstreamAlignmentTable"></table>
+          </div>
+          <p class="align-table-foot mono" data-i18n="align.foot">93 matched 3-way runs + 9 nano-coding Skill v1.1 runs + 4 relaxed 300s recovery runs on deepseek-flash (N=1/prompt; 10w+100r idle-CPU timing for kernels).</p>
+        </div>
+
+        <!-- 3B. "Why agpkg?" Visual Positioning Matrix -->
+        <div class="prior-art-card" id="prior-art" aria-label="Why agpkg positioning matrix">
+          <div class="prior-art-head">
+            <div>
+              <span class="bento-badge mono" data-i18n="prior.kicker">ARCHITECTURE COMPARISON · POSITIONING</span>
               <h3 class="card-sub-title" data-i18n="prior.title">Why agpkg?</h3>
-              <p class="card-sub-desc" data-i18n="prior.desc">How agpkg fills the isolated execution gap alongside skill managers, native worktrees, and workflow DSLs.</p>
+              <p class="card-sub-desc" data-i18n="prior.desc">How an isolated subagent runtime differs from direct prompting, running official repos in-place, and standalone workflow frameworks.</p>
             </div>
             <a class="prior-doc-link mono" href="https://github.com/Aziily/agpkg/blob/main/docs/PRIOR_ART.md" target="_blank" rel="noopener" data-i18n="prior.docLink">docs/PRIOR_ART.md ↗</a>
           </div>
@@ -492,58 +508,58 @@
                 <tr>
                   <th class="prior-th-cap" data-i18n="prior.colCap">Capability</th>
                   <th>
-                    <span class="prior-col-name">Skills / APM</span>
-                    <span class="prior-col-sub mono">skills.sh · microsoft/apm</span>
+                    <span class="prior-col-name" data-i18n="prior.colDirect">Direct Prompt</span>
+                    <span class="prior-col-sub mono" data-i18n="prior.colDirectSub">in-session · in-place</span>
                   </th>
                   <th>
-                    <span class="prior-col-name" data-i18n="prior.colWorktree">Native Worktree</span>
-                    <span class="prior-col-sub mono">Claude isolation: worktree</span>
+                    <span class="prior-col-name" data-i18n="prior.colOfficial">Official Repo / Plugin</span>
+                    <span class="prior-col-sub mono" data-i18n="prior.colOfficialSub">global MCP · host checkout</span>
                   </th>
                   <th>
-                    <span class="prior-col-name" data-i18n="prior.colDsl">Workflow DSL</span>
-                    <span class="prior-col-sub mono">OpenProse · gh-aw</span>
+                    <span class="prior-col-name" data-i18n="prior.colFlow">Workflow / Flow Framework</span>
+                    <span class="prior-col-sub mono">OpenProse · gh-aw · LangGraph</span>
                   </th>
                   <th class="prior-col-agpkg">
                     <span class="prior-col-name mono">agpkg</span>
-                    <span class="prior-col-sub mono" data-i18n="prior.colAgpkgSub">Isolated runtime</span>
+                    <span class="prior-col-sub mono" data-i18n="prior.colAgpkgSub">Isolated runtime + FLOW.md</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td class="prior-cap-cell" data-i18n-html="prior.r1">Isolated <code>.venv</code> &amp; run-scoped MCP</td>
-                  <td class="prior-cell-comp"><span class="prior-m-label">Skills / APM</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r1c1">Global / repo scope</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colWorktree">Native Worktree</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r1c2">Shared host env</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDsl">Workflow DSL</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r1c3">CI container only</span></span></td>
-                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r1c4">$AGPKG_HOME · 0600</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDirect">Direct Prompt</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r1c1">Shared host env</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colOfficial">Official Repo / Plugin</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r1c2">Global / repo MCP bloat</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colFlow">Workflow / Flow Framework</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r1c3">CI / custom container</span></span></td>
+                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r1c4">$AGPKG_HOME · 0600 restore</span></span></td>
                 </tr>
                 <tr>
-                  <td class="prior-cap-cell" data-i18n-html="prior.r2">Cross-harness native subagents (6)</td>
-                  <td class="prior-cell-comp"><span class="prior-m-label">Skills / APM</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r2c1">SKILL.md prompts</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colWorktree">Native Worktree</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r2c2">Claude Code only</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDsl">Workflow DSL</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r2c3">CI / custom loop</span></span></td>
-                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r2c4">6 native adapters</span></span></td>
+                  <td class="prior-cap-cell" data-i18n-html="prior.r2">Flat main-session context &amp; zero debris</td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDirect">Direct Prompt</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r2c1">80k–185k · host mutated</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colOfficial">Official Repo / Plugin</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r2c2">133k peak · 30 debris</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colFlow">Workflow / Flow Framework</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r2c3">Separate runner process</span></span></td>
+                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r2c4">14.7k flat · 0 host edits</span></span></td>
                 </tr>
                 <tr>
-                  <td class="prior-cap-cell" data-i18n-html="prior.r3">Flat main-session context</td>
-                  <td class="prior-cell-comp"><span class="prior-m-label">Skills / APM</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r3c1">Loaded in-session</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colWorktree">Native Worktree</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note" data-i18n="prior.r3c2">Subagent isolated</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDsl">Workflow DSL</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r3c3">Separate runner</span></span></td>
-                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r3c4">14.7k median peak</span></span></td>
+                  <td class="prior-cap-cell" data-i18n-html="prior.r3">Host-side <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> gate</td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDirect">Direct Prompt</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r3c1">Agent edits tests in-place</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colOfficial">Official Repo / Plugin</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r3c2">Self-checks inside repo</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colFlow">Workflow / Flow Framework</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r3c3">No local freeze gate</span></span></td>
+                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r3c4">EXIT 5 · 0 API keys</span></span></td>
                 </tr>
                 <tr>
-                  <td class="prior-cap-cell" data-i18n-html="prior.r4">Host-side <code>O_NOFOLLOW</code> <span class="nowrap">SHA&#8209;256</span> gate</td>
-                  <td class="prior-cell-comp"><span class="prior-m-label">Skills / APM</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r4c1">Install-time only</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colWorktree">Native Worktree</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r4c2">Agent self-checks</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDsl">Workflow DSL</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r4c3">No local freeze</span></span></td>
-                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r4c4">EXIT 5 · 0 API keys</span></span></td>
+                  <td class="prior-cap-cell" data-i18n-html="prior.r4">Cross-harness native subagents</td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDirect">Direct Prompt</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r4c1">Manual prompt copy</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colOfficial">Official Repo / Plugin</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r4c2">Often single-harness</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colFlow">Workflow / Flow Framework</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r4c3">Own LLM loop / CI runner</span></span></td>
+                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r4c4">6 native adapters · 0 daemon</span></span></td>
                 </tr>
                 <tr>
                   <td class="prior-cap-cell" data-i18n-html="prior.r5">Shared-worktree <code>FLOW.md</code> + WebUI sync</td>
-                  <td class="prior-cell-comp"><span class="prior-m-label">Skills / APM</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r5c1">No pipelines</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colWorktree">Native Worktree</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r5c2">Single subagent</span></span></td>
-                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDsl">Workflow DSL</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r5c3">No local WebUI sync</span></span></td>
-                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r5c4">Checkpoints + sync</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colDirect">Direct Prompt</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r5c1">Degrades on multi-goal</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colOfficial">Official Repo / Plugin</span><span class="prior-cell-inner"><span class="pm-ico is-no" aria-label="No">✕</span><span class="pm-note" data-i18n="prior.r5c2">Single specialist only</span></span></td>
+                  <td class="prior-cell-comp"><span class="prior-m-label" data-i18n="prior.colFlow">Workflow / Flow Framework</span><span class="prior-cell-inner"><span class="pm-ico is-partial" aria-label="Partial">◐</span><span class="pm-note" data-i18n="prior.r5c3">Code/YAML · no local sync</span></span></td>
+                  <td class="prior-col-agpkg"><span class="prior-m-label is-ag mono">agpkg</span><span class="prior-cell-inner"><span class="pm-ico is-yes" aria-label="Yes">✓</span><span class="pm-note is-ag" data-i18n="prior.r5c4">Checkpoints + MD ⇄ WebUI</span></span></td>
                 </tr>
               </tbody>
             </table>
@@ -552,7 +568,7 @@
           <div class="prior-honest-bar">
             <div class="prior-honest-copy">
               <span class="t-dot is-emerald" aria-hidden="true"></span>
-              <span data-i18n-html="prior.honest">Complementary, not exclusive — keep lightweight skills for everyday edits, dispatch heavy specialists through <code>agpkg</code>.</span>
+              <span data-i18n-html="prior.honest">Complementary, not exclusive — use direct prompting for quick edits, dispatch heavy or multi-stage specialist workflows through <code>agpkg</code>.</span>
             </div>
             <a class="prior-when-not mono" href="https://github.com/Aziily/agpkg/blob/main/docs/PRIOR_ART.md#when-not-to-use-agpkg-use-another-tool-instead" target="_blank" rel="noopener" data-i18n="prior.whenNot">When NOT to use agpkg →</a>
           </div>
@@ -618,18 +634,17 @@
           </div>
         </div>
 
-        <!-- 3D. Auto-Morphing 6-Axis Capability Radar + 6-Upstream Live Meters -->
+        <!-- 3D. Static 3-Arm Capability Radar + Upstream Peak Context Meters -->
         <div class="radar-showcase-card" id="radar-explorer">
           <div class="exhibit-bar">
             <div>
-              <h3 class="card-sub-title" data-i18n="radar.title">6-Upstream Capability Profile (93 Matched 3-Way Runs)</h3>
-              <p class="card-sub-desc" data-i18n="radar.desc">Normalized 0–100 profile across all 6 upstreams — smoothly morphing across arms (hover or click to pin).</p>
+              <h3 class="card-sub-title" data-i18n="radar.title">Capability Profile (93 Matched 3-Way Runs)</h3>
+              <p class="card-sub-desc" data-i18n="radar.desc">Normalized 0–100 comparison overlaying Official, Direct, and agpkg simultaneously across all evaluated suites.</p>
             </div>
-            <div class="seg-pills has-progress" id="radarArmPills" role="tablist" aria-label="Select radar arm">
-              <button class="seg-pill active" data-arm="all" type="button"><span data-i18n="radar.all">All 3 Arms</span><span class="pill-progress" aria-hidden="true"></span></button>
-              <button class="seg-pill" data-arm="agpkg" type="button"><span class="arm-dot is-emerald"></span><span>agpkg</span><span class="pill-progress" aria-hidden="true"></span></button>
-              <button class="seg-pill" data-arm="official" type="button"><span class="arm-dot is-amber"></span><span data-i18n="radar.official">Official</span><span class="pill-progress" aria-hidden="true"></span></button>
-              <button class="seg-pill" data-arm="direct" type="button"><span class="arm-dot is-blue"></span><span data-i18n="radar.direct">Direct</span><span class="pill-progress" aria-hidden="true"></span></button>
+            <div class="radar-legend-chips mono" aria-label="Radar arm legend">
+              <span class="radar-leg-chip is-ag"><span class="arm-dot is-emerald"></span>agpkg</span>
+              <span class="radar-leg-chip is-of"><span class="arm-dot is-amber"></span><span data-i18n="radar.official">Official</span></span>
+              <span class="radar-leg-chip is-di"><span class="arm-dot is-blue"></span><span data-i18n="radar.direct">Direct</span></span>
             </div>
           </div>
 
@@ -830,7 +845,7 @@
     </section>
 
     <!-- ================================================================
-         CHAPTER 5 · INTEGRATED UPSTREAM SPECIALIST AGENTS + 5-FILE CTA
+         CHAPTER 5 · EXTENSIBLE PACKAGE REGISTRY & REFERENCE RECIPES
          ================================================================ -->
     <section class="section section-packages" id="packages">
       <div class="container">
@@ -838,16 +853,16 @@
           <div>
             <div class="chapter-kicker">
               <span class="kicker-icon is-indigo" aria-hidden="true">⬢</span>
-              <span class="mono" data-i18n="pkg.kicker">05 · INTEGRATED SPECIALIST AGENTS</span>
+              <span class="mono" data-i18n="pkg.kicker">05 · EXTENSIBLE PACKAGE REGISTRY</span>
             </div>
-            <h2 class="chapter-title" data-i18n="pkg.title">Six open-source specialists, ready to run</h2>
+            <h2 class="chapter-title" data-i18n="pkg.title">Package any specialist agent. Start with reference recipes.</h2>
             <p class="chapter-lead" data-i18n-html="pkg.lead">
-              Every integrated upstream repository pins an exact 40-character Git SHA inside <code>$AGPKG_HOME</code> with isolated dependencies and zero global dotfile edits.
+              <code>agpkg</code> is a general-purpose isolation runtime — any GitHub agent repository compiles via 5 declarative files into <code>$AGPKG_HOME</code> with a pinned 40-char SHA and private <code>.venv</code>. Click any reference card below to expand details or open the upstream repo.
             </p>
           </div>
           <div class="pkg-filter-controls">
-            <div class="seg-pills compact" id="pkgCategoryPills" role="tablist" aria-label="Filter integrated agents by category">
-              <button class="seg-pill active" data-pkg-cat="all" type="button" data-i18n="pkg.catAll">All (6)</button>
+            <div class="seg-pills compact" id="pkgCategoryPills" role="tablist" aria-label="Filter reference packages by category">
+              <button class="seg-pill active" data-pkg-cat="all" type="button" data-i18n="pkg.catAll">All</button>
               <button class="seg-pill" data-pkg-cat="optimize" type="button">Optimize</button>
               <button class="seg-pill" data-pkg-cat="build" type="button">Build</button>
               <button class="seg-pill" data-pkg-cat="verify" type="button">Verify</button>
@@ -856,85 +871,8 @@
           </div>
         </div>
 
-        <!-- 6 Integrated Upstream Specialist Cards (3x2 Desktop / 2x3 Tablet / 1x6 Mobile) -->
-        <div class="pkg-cards-grid" id="pkgCardsGrid" role="listbox" aria-label="Select an integrated upstream specialist agent"></div>
-
-        <!-- Expanded Interactive Package Detail & Animated Workflow Stage Graph -->
-        <div class="pkg-spotlight" id="workflowStudioPanel">
-          <div class="spotlight-head">
-            <div>
-              <div class="spotlight-title-row">
-                <span class="spotlight-emblem" id="studioEmblem" aria-hidden="true"></span>
-                <div>
-                  <div class="spotlight-name-line">
-                    <h3 id="studioName">NVlabs/nanolize</h3>
-                    <span class="tier-pill mono" id="studioTier"></span>
-                  </div>
-                  <div class="spotlight-coord mono" id="studioCoord"></div>
-                </div>
-              </div>
-              <p class="spotlight-summary" id="studioSummary"></p>
-            </div>
-
-            <div class="spotlight-head-actions">
-              <div id="studioUpstreamLinkWrap"></div>
-              <div class="spotlight-meta-chips mono" id="studioMetaGrid"></div>
-            </div>
-          </div>
-
-          <!-- Interactive Workflow Stage Graph Toolbar -->
-          <div class="spotlight-toolbar">
-            <div class="seg-pills compact" id="pkgDetailTabs" role="tablist" aria-label="Package detail view">
-              <button class="seg-pill active" data-pkg-tab="workflow" role="tab" aria-selected="true" type="button" data-i18n="pkg.tabGraph">Animated Workflow Graph</button>
-              <button class="seg-pill" data-pkg-tab="roles" role="tab" aria-selected="false" type="button" data-i18n="pkg.tabRoles">Roles &amp; Isolation</button>
-              <button class="seg-pill" data-pkg-tab="bench" role="tab" aria-selected="false" type="button" data-i18n="pkg.tabBench">Benchmark Notes</button>
-            </div>
-
-            <div class="wf-controls" id="wfToolbarControls">
-              <div class="seg-pills compact" id="wfViewModeGroup">
-                <button class="seg-pill active" data-mode="dual" type="button" data-i18n="pkg.modeDual">Dual-Layer</button>
-                <button class="seg-pill" data-mode="upstream" type="button" data-i18n="pkg.modeUp">Upstream</button>
-                <button class="seg-pill" data-mode="agpkg" type="button">agpkg</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="pkg-tab-pane active" data-pkg-pane="workflow">
-            <div class="wf-svg-stage" id="wfSvgHost"></div>
-            <ol class="wf-mobile-steps" id="wfMobileSteps" aria-label="Workflow steps"></ol>
-            <div class="wf-narration-bar">
-              <div>
-                <div class="wf-narr-title" id="wfStepTitle"></div>
-                <p class="wf-narr-desc" id="wfStepDesc"></p>
-              </div>
-              <span class="mono wf-counter-pill" id="wfStepCounter">1 / 4</span>
-            </div>
-          </div>
-
-          <div class="pkg-tab-pane" data-pkg-pane="roles">
-            <p class="pkg-prose" id="studioWhyAgpkg"></p>
-            <div class="table-scroll">
-              <table class="data-table compact" id="studioRolesTable"></table>
-            </div>
-          </div>
-
-          <div class="pkg-tab-pane" data-pkg-pane="bench">
-            <p class="pkg-prose" id="studioBenchmark"></p>
-            <div class="pkg-bench-links mono">
-              <a href="https://github.com/Aziily/agpkg/blob/main/docs/benchmarks/BENCHMARKS.md" target="_blank" rel="noopener" data-i18n="pkg.benchLink">Full benchmark report ↗</a>
-              <a href="https://github.com/Aziily/agpkg/blob/main/docs/benchmarks/benchmark_addendum_20261219.json" target="_blank" rel="noopener">Addendum JSON ↗</a>
-            </div>
-          </div>
-
-          <!-- Install & Run Command Strip (suppresses apply for RO packages) -->
-          <div class="spotlight-cmd-box">
-            <div class="spotlight-cmd-head">
-              <span class="mono" id="studioCmdHeading">INSTALL &amp; RUN SNIPPET</span>
-              <button class="copy-chip" type="button" data-copy-target="studioCmdCode" data-default-label="Copy" data-i18n-copy="1">Copy</button>
-            </div>
-            <pre class="spotlight-cmd-pre mono" id="studioCmdCode"></pre>
-          </div>
-        </div>
+        <!-- Compact Click-to-Expand Reference Package Cards -->
+        <div class="pkg-cards-grid" id="pkgCardsGrid" aria-label="Expandable reference specialist agent packages"></div>
 
         <!-- Subtle 1-Line Footnote for Bundled Internal Primitives -->
         <p class="pkg-helpers-footnote" data-i18n-html="pkg.helpersNote">
@@ -1232,7 +1170,7 @@ agpkg run deep-code-review --target . --task "Audit auth flow"</pre>
           <a href="#capabilities" data-i18n="footer.lCap">Capabilities &amp; Isolation</a>
           <a href="#benchmarks" data-i18n="footer.lBench">Comparison &amp; Positioning</a>
           <a href="#architecture" data-i18n="footer.lArch">FLOW.md &amp; Architecture</a>
-          <a href="#packages" data-i18n="footer.lPkg">6 Integrated Agents</a>
+          <a href="#packages" data-i18n="footer.lPkg">Reference Packages</a>
         </div>
         <div class="footer-col">
           <div class="footer-col-title mono" data-i18n="footer.colDocs">Documentation</div>

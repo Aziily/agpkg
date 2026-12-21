@@ -8,7 +8,7 @@
   <a href="https://aziily.github.io/agpkg/"><strong>在线文档站</strong></a> ·
   <a href="https://aziily.github.io/agpkg/#launch-demo"><strong>38 秒演示</strong></a> ·
   <a href="#快速开始"><strong>快速开始</strong></a> ·
-  <a href="#已集成上游代理"><strong>已集成上游代理</strong></a> ·
+  <a href="#参考包示例可扩展注册表"><strong>参考包示例</strong></a> ·
   <a href="#与官方方案对比"><strong>与官方方案对比</strong></a> ·
   <a href="docs/ARCHITECTURE.md"><strong>系统架构</strong></a> ·
   <a href="docs/PRIOR_ART.md"><strong>相关工作</strong></a> ·
@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0F172A.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-009B72.svg?style=flat-square" alt="Python 3.11+" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-4F46E5.svg?style=flat-square" alt="Platforms: Linux | macOS" /></a>
-  <a href="#已集成上游代理"><img src="https://img.shields.io/badge/Upstreams-6%20Pinned%20Agents-059669.svg?style=flat-square" alt="Upstreams: 6 Pinned Agents" /></a>
+  <a href="#参考包示例可扩展注册表"><img src="https://img.shields.io/badge/Registry-Extensible%205--File%20Packages-059669.svg?style=flat-square" alt="Registry: Extensible 5-File Packages" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Host%20Dotfiles-0%20Edits-334155.svg?style=flat-square" alt="Host Dotfiles: 0 Edits" /></a>
 </p>
 
@@ -71,7 +71,7 @@ agpkg apply <run_id> --branch feat/verified-change   # 建议先用 --check 预�
 
 ```text
 .agpkg/
-├── built-in/                  # 6 个已集成上游专业代理的锁定目录
+├── built-in/                  # 内置参考上游包的 SHA 锁定目录
 ├── custom/markdown/*.flow.md  # 开发者或主代理编写的 Markdown 流水线
 └── custom/webui/*.html        # ⇄ 可视化 Draw.io HTML 画布，由 `agpkg flow sync` 双向同步
 ```
@@ -105,9 +105,9 @@ agpkg lineage --json && agpkg sync-check --strict --json
 
 ---
 
-## 已集成上游代理
+## 参考包示例（可扩展注册表）
 
-以下 6 个上游专业代理均在 `$AGPKG_HOME` 内以 40 位 Git SHA（`upstream.lock`）锁定并隔离运行：
+`agpkg` 是通用的隔离子代理运行时与包管理框架：**任意**开源专业 Agent 仓库均可通过 5 个声明式文件（`agpkg.toml`、`upstream.lock`、`install.sh`、`workflow.md`、`prompts/`）封装进 `$AGPKG_HOME`，**0 行核心 Python 胶水代码**。以下为内置的参考包示例（用于端到端验证与开箱使用）：
 
 | 上游仓库（`owner/repo`） | CLI 名称 | 领域 | 锁定 SHA | 核心能力 |
 |---|---|---|---|---|
@@ -118,7 +118,7 @@ agpkg lineage --json && agpkg sync-check --strict --json
 | [`trailofbits/skills`](https://github.com/trailofbits/skills) | `trailofbits-skills` | Verify | `c8b88217` | 9 张只读安全审计技能卡，跨 6 端工具统一编译 |
 | [`oraios/serena`](https://github.com/oraios/serena) | `serena` | Code-Nav | `09b14b9b` | 21 工具 Pyright LSP 语义重构工具包（隔离 `SERENA_HOME`） |
 
-> 希望 `agpkg` 集成新的开源专业代理？欢迎直接 **[提交代理集成需求 ↗](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)**（无需自己提 PR），或按 [CONTRIBUTING.md](CONTRIBUTING.md) 提交声明式 `export` PR。
+> 希望 `agpkg` 封装新的专业代理仓库？欢迎直接 **[提交代理集成需求 ↗](https://github.com/Aziily/agpkg/issues/new?template=agent_export.yml)**（无需自己提 PR），或按 [CONTRIBUTING.md](CONTRIBUTING.md) 提交 5 文件声明式 `export` PR。
 
 ---
 
@@ -127,6 +127,18 @@ agpkg lineage --json && agpkg sync-check --strict --json
 <p align="center">
   <img src="docs/benchmarks/figures/05_skill_vs_subagent.svg" alt="8/8 Table-1 四方案对比（官方插件 vs Skill vs Direct vs agpkg）与 300s 超时敏感性恢复" width="100%" />
 </p>
+
+### 原始上游仓库效果对齐与三方对比总表（`deepseek-flash`）
+
+| 原始上游仓库 | 官方仓库 / 公开基线 | Direct 直接提示 | `agpkg`（隔离子代理） | 主会话峰值（`Off / Dir → agpkg`） | 校验前原仓改动 · 残留（`Off / Dir → agpkg`） |
+|---|---|---|---|---|---|
+| [`NVlabs/nanolize`](https://github.com/NVlabs/nanolize)<br/>*8 个 Table-1 仓库* | `−45.5%`（`8/8`，`51` MCP）<br/>*论文 `−47.1%` · Skill v1.1 `−22.1%`* | `−45.7%`（`7/8`，破坏 `packaging`） | **`−52.0%`**（`8/8` 通过） | `133.4k` / `80.2k` → **`14.7k`** *（Skill `84.7k`）* | `8/8 · 1` / `8/8 · 14` → **`0/8 · 0`**（`0` MCP） |
+| [`DAGroup-PKU/ResearchBoost-Agent`](https://github.com/DAGroup-PKU/ResearchBoost-Agent)<br/>*6 内核，100r 空闲 CPU* | `372.2×` 中位（`344.5×` 几何，`6/6`） | `532.0×` 中位（`400.0×` 几何，`6/6`） | **`473.4×`** 中位（**`394.7×`** 几何，`6/6`） | `17.6k` / `15.6k` → **`13.5k`** | `6/6 · 3` / `6/6 · 2` → **`0/6 · 0`** |
+| [`codelion/openevolve`](https://github.com/codelion/openevolve)<br/>*3 任务，8 轮，100r* | `70.59`（`18.4×`，`3/3`） | `36.11`（`2.0×`，`3/3`） | **`70.91`**（**`18.7×`**，`3/3`，原生） | `4.6k` / `20.6k` → **`0`** *（引擎 `5.1k`）* | `3/3 · 6` / `3/3 · 1` → **`0/3 · 0`** |
+| [`OpenAutoCoder/Agentless`](https://github.com/OpenAutoCoder/Agentless)<br/>*6 个开源缺陷* | `6/6`（`1` 超时） | `6/6` | `5/6`（`150s`）· **`6/6`**（`300s`） | `22.1k` / `22.1k` → **`16.7k`** | `6/6 · 0` / `6/6 · 0` → **`0/6 · 0`** |
+| [`trailofbits/skills`](https://github.com/trailofbits/skills)<br/>*4 仓库，14 漏洞* | `0.93` F1（`3` 超时，仅 Claude，`11` skills） | `0.97` F1（`1` 误报） | **`0.92`** 完成 · **`0.897`** F1（`300s`，6 端） | `40.6k` / `16.3k` → **`16.0k`** | `0/4 · 11 注入` / `0/4 · 0` → **`0/4 · 0`** |
+| [`oraios/serena`](https://github.com/oraios/serena)<br/>*4 项 LSP 重构* | `4/4`（`110` LSP，`21` MCP） | `4/4`（`0` LSP） | `3/4`（`180s`）· **`4/4`**（`300s`，`123` LSP） | `37.9k` / `27.0k` → **`20.4k`** | `4/4 · 20` / `4/4 · 0` → **`0/4 · 0`**（`0` MCP） |
+| **31 题汇总（93 场）** | `30` 残留 · `83` 主会话 MCP | `17` 残留 · `27/31` 原仓改动 | **对齐上游 · `300s` 下 `4/4` 全恢复** | **稳定 `0–20.4k`** | **`0/31` 改动 · `0` 残留 · `0` MCP 膨胀** |
 
 - **8/8 Table-1 四方案对照（`NVlabs/nanolize`）：** `agpkg` 实现 **`−52.0%`** 中位精简（`8/8` 通过）、**`14.7k`** 主会话峰值（较官方降 `89.0%`）、校验前 **`0`** 原仓改动——对比 `nano-coding` Skill v1.1（`−22.1%`、`84.7k` 峰值、`82` 次原仓改动）与官方 51-MCP 插件（`−45.5%`、`133.4k` 峰值、总消耗 `2.75M` vs `1.43M`）。
 - **6 大上游对照 + `300s` 敏感性：** **`0/31`** 校验前原仓改动、**`0`** 残留文件（官方 `30` / Direct `17`）与 **`0`** 主会话 MCP 膨胀（官方 `83`）；`DAGroup-PKU/ResearchBoost-Agent` 实现 **`473.4×`** 中位（**`394.7×`** 几何平均）加速（`6/6`），`codelion/openevolve` 获 `70.91` 分（`18.7×`，主会话 `0` 增长）；放宽至 `300s` 后 **`4/4`** 先前超时全部恢复：`OpenAutoCoder/Agentless` `6/6`、`oraios/serena` `4/4`（`123` LSP）、`trailofbits/skills` `0.897` 微平均 F1。
