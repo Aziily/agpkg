@@ -10,8 +10,14 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from agpkg.errors import AgpkgError
-from agpkg.paths import validate_run_id, write_redacted_text
+from agpkg.errors import AgpkgError, RunStateError
+from agpkg.paths import (
+    has_symlink_ancestor,
+    is_same_or_parent,
+    validate_run_artifact_path,
+    validate_run_id,
+    write_redacted_text,
+)
 from agpkg.redaction import redact_secrets
 from agpkg.schema import WorkspaceMode
 from agpkg.store import isolated_git_env, run_git
@@ -151,19 +157,56 @@ def prepare_workspace(
     raise AgpkgError(f"Unsupported workspace mode: {mode!r}")
 
 
+def _git_worktree_entries(target_repo: Path) -> list[tuple[Path, str | None]]:
+    """Return list of (resolved_worktree_path, attached_branch_ref_or_None)."""
+    proc = _run_git(target_repo, ["worktree", "list", "--porcelain"], check=False)
+    if proc.returncode != 0:
+        return []
+    entries: list[tuple[Path, str | None]] = []
+    cur_path: Path | None = None
+    cur_branch: str | None = None
+    for line in proc.stdout.split("\n"):
+        if not line.strip():
+            if cur_path is not None:
+                entries.append((cur_path, cur_branch))
+            cur_path = None
+            cur_branch = None
+            continue
+        if line.startswith("worktree "):
+            raw_wt = line[len("worktree ") :].strip()
+            if raw_wt:
+                cur_path = Path(raw_wt).expanduser().resolve(strict=False)
+        elif line.startswith("branch "):
+            cur_branch = line[len("branch ") :].strip() or None
+    if cur_path is not None:
+        entries.append((cur_path, cur_branch))
+    return entries
+
+
 def cleanup_workspace(
     target_repo: Path,
     workspace_dir: Path,
     mode: WorkspaceMode,
     worktree_branch: str | None,
 ) -> None:
-    """Clean up a temporary run workspace and any isolated git worktree/branch."""
-    resolved_target = target_repo.expanduser().resolve()
-    resolved_workspace = workspace_dir.expanduser().resolve()
+    """Clean up a temporary run workspace and any run-owned isolated git worktree/branch."""
+    raw_ws = workspace_dir.expanduser()
+    if raw_ws.is_symlink():
+        raise RunStateError(f"Refusing symlinked workspace cleanup path: {raw_ws}")
+    raw_target = target_repo.expanduser()
+    if raw_target.is_symlink():
+        raise RunStateError(f"Refusing symlinked target_repo during cleanup: {raw_target}")
+    resolved_target = raw_target.resolve()
+    resolved_workspace = raw_ws.resolve()
 
     if mode == "git-worktree":
         target_is_git = _is_git_repo(resolved_target)
-        if target_is_git and resolved_workspace.exists():
+        wt_entries = _git_worktree_entries(resolved_target) if target_is_git else []
+        matched_entry = next(
+            ((p, b) for p, b in wt_entries if p == resolved_workspace),
+            None,
+        )
+        if target_is_git and matched_entry is not None and resolved_workspace.exists():
             _run_git(
                 resolved_target,
                 ["worktree", "remove", "--force", str(resolved_workspace)],
@@ -173,19 +216,31 @@ def cleanup_workspace(
             _rmtree_force(resolved_workspace)
         if target_is_git:
             _run_git(resolved_target, ["worktree", "prune"], check=False)
-            if worktree_branch:
-                current_branch_proc = _run_git(
-                    resolved_target,
-                    ["rev-parse", "--abbrev-ref", "HEAD"],
-                    check=False,
-                )
-                current_branch = current_branch_proc.stdout.strip()
-                if current_branch != worktree_branch:
-                    _run_git(
+            if (
+                worktree_branch
+                and worktree_branch.startswith(("agpkg-run/", "agpkg/"))
+                and matched_entry is not None
+                and matched_entry[1] == f"refs/heads/{worktree_branch}"
+            ):
+                branch_ref = f"refs/heads/{worktree_branch}"
+                other_holders = [
+                    p
+                    for p, b in wt_entries
+                    if p != resolved_workspace and b == branch_ref
+                ]
+                if not other_holders:
+                    current_branch_proc = _run_git(
                         resolved_target,
-                        ["branch", "-D", worktree_branch],
+                        ["rev-parse", "--abbrev-ref", "HEAD"],
                         check=False,
                     )
+                    current_branch = current_branch_proc.stdout.strip()
+                    if current_branch != worktree_branch:
+                        _run_git(
+                            resolved_target,
+                            ["branch", "-D", worktree_branch],
+                            check=False,
+                        )
         return
 
     if mode in ("ro-snapshot", "dedicated-dir"):
@@ -408,8 +463,24 @@ def capture_git_diff(
     diff_path: Path,
     *,
     exclude_paths: Sequence[str] = (),
+    run_dir: Path | None = None,
 ) -> Path | None:
     """Capture redacted git diff HEAD plus unified diffs for new untracked files to diff_path."""
+    raw_diff = diff_path.expanduser()
+    if raw_diff.is_symlink():
+        raise RunStateError(f"Refusing symlinked diff path: {raw_diff}")
+    if run_dir is not None:
+        resolved_diff = validate_run_artifact_path(raw_diff, run_dir, label="diff.patch")
+    else:
+        trusted_parent = raw_diff.parent.resolve()
+        if raw_diff.parent.is_symlink():
+            raise RunStateError(f"Refusing symlinked diff parent directory: {raw_diff.parent}")
+        if has_symlink_ancestor(trusted_parent, trusted_parent / raw_diff.name):
+            raise RunStateError(f"Refusing symlinked diff path: {raw_diff}")
+        resolved_diff = raw_diff.resolve(strict=False)
+        if not is_same_or_parent(trusted_parent, resolved_diff):
+            raise RunStateError(f"Refusing diff path outside parent {trusted_parent}: {raw_diff}")
+
     resolved_ws = workspace_dir.expanduser().resolve()
     if not _is_git_repo(resolved_ws):
         return None
@@ -453,6 +524,5 @@ def capture_git_diff(
 
     # Preserve each chunk's trailing blank lines verbatim (GIT binary patches require them).
     content = "".join(p if p.endswith("\n") else p + "\n" for p in parts) if parts else ""
-    resolved_diff = diff_path.expanduser().resolve()
     write_redacted_text(resolved_diff, content)
     return resolved_diff

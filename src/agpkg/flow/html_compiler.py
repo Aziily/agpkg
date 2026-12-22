@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from agpkg.errors import RecipeValidationError
-from agpkg.flow.schema import FlowDocument, FlowRef, FlowStep, LoopStep
+from agpkg.flow.schema import (
+    AgentStep,
+    FlowDocument,
+    FlowRef,
+    FlowStep,
+    LoopStep,
+    ParallelStep,
+    WorkflowStep,
+)
 
 FLOW_IR_SCRIPT_ID = "agpkg-flow-ir"
 FLOW_CATALOG_SCRIPT_ID = "agpkg-flow-catalog"
@@ -205,12 +213,26 @@ def _render_ssr_steps(steps: list[FlowStep]) -> str:
                 f"<span>[tool] loop (max={step.max_iters}, until: {until_esc})</span>"
                 f"<ul>{nested}</ul></li>"
             )
+        elif isinstance(step, ParallelStep):
+            nested = _render_ssr_steps(step.steps)
+            meta = f"concurrency={step.max_concurrency}, merge={_escape_html(step.merge_strategy)}"
+            items.append(
+                f'<li class="ssr-step ssr-parallel"><strong>{sid}</strong> '
+                f"<span>[tool] parallel ({meta})</span>"
+                f"<ul>{nested}</ul></li>"
+            )
         elif step.kind == "chain":
             chain_html = " &rarr; ".join(_render_ssr_ref_badge(r) for r in step.refs)
             items.append(f'<li class="ssr-step"><strong>{sid}</strong> {chain_html}</li>')
         else:
             ref_html = _render_ssr_ref_badge(step.ref)
-            items.append(f'<li class="ssr-step"><strong>{sid}</strong> {ref_html}</li>')
+            extra_badges = ""
+            if isinstance(step, (AgentStep, WorkflowStep)) and step.harness:
+                h_esc = _escape_html(step.harness)
+                extra_badges += f' <span class="prov-pill">{h_esc}</span>'
+            items.append(
+                f'<li class="ssr-step"><strong>{sid}</strong> {ref_html}{extra_badges}</li>'
+            )
     return "".join(items)
 
 
@@ -266,6 +288,8 @@ _CSS_TEMPLATE = r"""
   --workflow-back: #f5f3ff;
   --loop: #f59e0b;
   --loop-bg: rgba(245, 158, 11, 0.045);
+  --parallel: #0284c7;
+  --parallel-bg: rgba(14, 165, 233, 0.045);
   --hook: #10b981;
   --hook-hot: #f43f5e;
   --hook-bg: rgba(16, 185, 129, 0.06);
@@ -302,6 +326,8 @@ _CSS_TEMPLATE = r"""
   --workflow-back: #1b1730;
   --loop: #fbbf24;
   --loop-bg: rgba(251, 191, 36, 0.055);
+  --parallel: #38bdf8;
+  --parallel-bg: rgba(56, 189, 248, 0.06);
   --hook: #34d399;
   --hook-hot: #fb7185;
   --hook-bg: rgba(52, 211, 153, 0.08);
@@ -1538,6 +1564,98 @@ _JS_TEMPLATE = r"""
     return formatCodeSpan(ref.raw);
   }
 
+  function hasUnbalancedBracketsJS(text) {
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "[") depth += 1;
+      else if (text[i] === "]") {
+        if (depth === 0) return true;
+        depth -= 1;
+      }
+    }
+    return depth !== 0;
+  }
+
+  function formatScopeTokenJS(scope) {
+    const s = String(scope);
+    if (
+      !s ||
+      s !== s.trim() ||
+      s.indexOf(",") !== -1 ||
+      s.indexOf('"') !== -1 ||
+      s.indexOf("\\") !== -1 ||
+      s.indexOf("`") !== -1 ||
+      hasUnbalancedBracketsJS(s)
+    ) {
+      return JSON.stringify(s);
+    }
+    return s;
+  }
+
+  function formatScopeListJS(scopes) {
+    return (scopes || []).map(formatScopeTokenJS).join(", ");
+  }
+
+  function parseScopeListJS(rawVal) {
+    let cleaned = String(rawVal || "").trim();
+    if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+    if (!cleaned) return [];
+    const parts = [];
+    let start = 0;
+    let i = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    while (i < cleaned.length) {
+      const ch = cleaned[i];
+      if (ch === '"') {
+        i += 1;
+        while (i < cleaned.length) {
+          if (cleaned[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (cleaned[i] === '"') {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+      } else if (ch === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+      } else if (ch === "[") {
+        bracketDepth += 1;
+      } else if (ch === "]") {
+        bracketDepth = Math.max(0, bracketDepth - 1);
+      } else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+        parts.push(cleaned.slice(start, i));
+        start = i + 1;
+      }
+      i += 1;
+    }
+    parts.push(cleaned.slice(start));
+    const out = [];
+    for (let k = 0; k < parts.length; k++) {
+      const tok = parts[k].trim();
+      if (!tok) continue;
+      if (tok.length >= 2 && tok[0] === '"' && tok[tok.length - 1] === '"') {
+        const parsed = JSON.parse(tok);
+        if (typeof parsed !== "string") {
+          throw new Error("Expected quoted string scope item: " + tok);
+        }
+        out.push(parsed);
+      } else {
+        out.push(tok);
+      }
+    }
+    return out;
+  }
+
   function formatStepLines(steps, indent, numbered, idPrefix, canonicalRefs, compactRefs) {
     const out = [];
     const pad = " ".repeat(indent);
@@ -1559,6 +1677,20 @@ _JS_TEMPLATE = r"""
         );
         return;
       }
+      if (step.kind === "parallel") {
+        const params = ["concurrency=" + (step.max_concurrency || 3)];
+        if (step.merge_strategy && step.merge_strategy !== "disjoint-patch") {
+          params.push("merge=" + step.merge_strategy);
+        }
+        if (step.fail_fast) params.push("fail_fast=true");
+        if (step.when) params.push("when: " + formatCodeSpan(step.when.raw));
+        out.push(pad + marker + " " + idTag + "`[tool] parallel` (" + params.join(", ") + "):");
+        out.push.apply(
+          out,
+          formatStepLines(step.steps, indent + 3, false, step.id, canonicalRefs, compactRefs)
+        );
+        return;
+      }
       let body = "";
       if (step.kind === "chain") {
         body = step.refs.map(function (r) {
@@ -1567,8 +1699,18 @@ _JS_TEMPLATE = r"""
       } else {
         body = formatRefMd(step.ref, canonicalRefs, compactRefs);
       }
-      const whenSuffix = step.when ? (" (when: " + formatCodeSpan(step.when.raw) + ")") : "";
-      out.push(pad + marker + " " + idTag + body + whenSuffix);
+      const attrs = [];
+      if (step.harness) attrs.push("harness: " + step.harness);
+      if (step.model_profile) attrs.push("profile: " + step.model_profile);
+      if (step.fallback_harnesses && step.fallback_harnesses.length) {
+        attrs.push("fallback: [" + step.fallback_harnesses.join(", ") + "]");
+      }
+      if (step.write_scopes && step.write_scopes.length) {
+        attrs.push("scope: [" + formatScopeListJS(step.write_scopes) + "]");
+      }
+      if (step.when) attrs.push("when: " + formatCodeSpan(step.when.raw));
+      const attrSuffix = attrs.length ? (" (" + attrs.join(", ") + ")") : "";
+      out.push(pad + marker + " " + idTag + body + attrSuffix);
     });
     return out;
   }
@@ -1709,7 +1851,7 @@ _JS_TEMPLATE = r"""
   function collectAllStepIds(steps, out) {
     steps.forEach(function (st) {
       out.add(st.id);
-      if (st.kind === "loop") collectAllStepIds(st.steps, out);
+      if (st.kind === "loop" || st.kind === "parallel") collectAllStepIds(st.steps, out);
     });
     return out;
   }
@@ -1719,6 +1861,8 @@ _JS_TEMPLATE = r"""
     steps.forEach(function (st) {
       if (st.kind === "loop") {
         maxVal = Math.max(maxVal, st.max_iters, getMaxLoopIters(st.steps));
+      } else if (st.kind === "parallel") {
+        maxVal = Math.max(maxVal, getMaxLoopIters(st.steps));
       }
     });
     return maxVal;
@@ -1729,7 +1873,7 @@ _JS_TEMPLATE = r"""
       if (steps[i].id === targetId) {
         return { list: steps, index: i, step: steps[i], parentLoop: parentLoop || null };
       }
-      if (steps[i].kind === "loop") {
+      if (steps[i].kind === "loop" || steps[i].kind === "parallel") {
         const nested = findStepLocation(steps[i].steps, targetId, steps[i]);
         if (nested) return nested;
       }
@@ -1914,6 +2058,9 @@ _JS_TEMPLATE = r"""
     const ref = step.ref;
     const hasBread = state.provMode === "full" && Boolean(refSourceBreadcrumb(ref));
     let h = hasBread ? 82 : 66;
+    if (step.harness || step.model_profile || (step.write_scopes && step.write_scopes.length)) {
+      h += 22;
+    }
     if (step.when) h += measureWhenHeight(step.when, cardW) + 4;
     return h;
   }
@@ -1967,6 +2114,16 @@ _JS_TEMPLATE = r"""
     return h;
   }
 
+  function measureParallelHeaderHeight(step, boxW) {
+    const maxChars = Math.max(24, Math.floor((boxW - 56) / 6.7));
+    let h = 44;
+    if (step.when) {
+      const whenLines = wrapTextLines("when: " + step.when.raw, maxChars);
+      h += (whenLines.length * 15 + 10) + 8;
+    }
+    return h;
+  }
+
   function measureStepHeight(step, boxW) {
     if (step.kind === "loop") {
       const headH = measureLoopHeaderHeight(step, boxW);
@@ -1975,6 +2132,16 @@ _JS_TEMPLATE = r"""
       step.steps.forEach(function (child, i) {
         inner += measureStepHeight(child, childW);
         if (i < step.steps.length - 1) inner += 24;
+      });
+      return headH + inner + 22;
+    }
+    if (step.kind === "parallel") {
+      const headH = measureParallelHeaderHeight(step, boxW);
+      const childW = boxW - 56;
+      let inner = 0;
+      step.steps.forEach(function (child, i) {
+        inner += measureStepHeight(child, childW);
+        if (i < step.steps.length - 1) inner += 18;
       });
       return headH + inner + 22;
     }
@@ -2204,6 +2371,65 @@ _JS_TEMPLATE = r"""
       const anchorPt = { x: x + w, y: y + h / 2 };
       anchors.after_step = anchorPt;
       anchors.on_diff_changed = anchorPt;
+
+      if (step.kind === "parallel") {
+        const headH = measureParallelHeaderHeight(step, w);
+        const parG = svgEl("g", {
+          class: "node-group" + (isSelected ? " node-selected" : "") +
+            (dimmed ? " node-dimmed" : "")
+        });
+        bindNodeClicks(parG, "step", step.id);
+        parG.appendChild(svgEl("rect", {
+          x: x, y: y, width: w, height: h, rx: 16,
+          fill: "var(--parallel-bg)", stroke: "var(--parallel)",
+          "stroke-width": isSelected ? "2.2" : "1.5",
+          "stroke-dasharray": "5 3", class: "node-card node-card-outline"
+        }));
+
+        let px = x + 14;
+        const parFg = state.theme === "dark" ? "#38bdf8" : "#0369a1";
+        const parBg = state.theme === "dark"
+          ? "rgba(56,189,248,0.16)" : "rgba(14,165,233,0.14)";
+        px += drawInlinePillSVG(parG, px, y + 12, "TOOL \u00b7 PARALLEL", parFg, parBg, false) + 6;
+        px += drawInlinePillSVG(
+          parG, px, y + 12,
+          "conc " + (step.max_concurrency || 3) + " \u00b7 " +
+            (step.merge_strategy || "disjoint-patch"),
+          parFg, parBg, true
+        ) + 6;
+        if (step.fail_fast) {
+          drawInlinePillSVG(parG, px, y + 12, "fail_fast", parFg, parBg, true);
+        }
+        if (step.when) {
+          const maxCharsP = Math.max(24, Math.floor((w - 56) / 6.7));
+          const whenLinesP = wrapTextLines("when: " + step.when.raw, maxCharsP);
+          const pillBackdropP = state.theme === "dark"
+            ? "rgba(11, 15, 23, 0.90)" : "rgba(248, 250, 252, 0.92)";
+          const boxYP = y + 40;
+          const whenPillHP = whenLinesP.length * 15 + 10;
+          parG.appendChild(svgEl("rect", {
+            x: x + 14, y: boxYP, width: w - 28, height: whenPillHP, rx: 7,
+            fill: pillBackdropP, stroke: "var(--border)", "stroke-width": "1"
+          }));
+          whenLinesP.forEach(function (ln, idx) {
+            parG.appendChild(svgEl("text", {
+              x: x + 23, y: boxYP + 15 + idx * 15, fill: "var(--text-muted)",
+              "font-size": "10.5", "font-family": "JetBrains Mono, ui-monospace, monospace"
+            }, ln));
+          });
+        }
+        rootG.appendChild(parG);
+
+        let cyP = y + headH;
+        const childXP = x + 18;
+        const childWP = w - 56;
+        step.steps.forEach(function (child) {
+          const chP = measureStepHeight(child, childWP);
+          renderStepNode(child, childXP, cyP, childWP, active);
+          cyP += chP + 18;
+        });
+        return h;
+      }
 
       if (step.kind === "loop") {
         const headH = measureLoopHeaderHeight(step, w);
@@ -2524,6 +2750,28 @@ _JS_TEMPLATE = r"""
           x: cardX + 16, y: y + 68, fill: "var(--text-muted)",
           "font-size": "11"
         }, bread));
+      }
+
+      if (step.harness || step.model_profile || (step.write_scopes && step.write_scopes.length)) {
+        let rxP = cardX + 16;
+        const ryP = y + (bread ? 76 : 58);
+        if (step.harness) {
+          const hTxt = step.model_profile
+            ? (step.harness + ":" + step.model_profile)
+            : step.harness;
+          rxP += drawInlinePillSVG(
+            g, rxP, ryP, hTxt, accent,
+            state.theme === "dark" ? "rgba(56,189,248,0.14)" : "rgba(59,130,246,0.10)",
+            true
+          ) + 6;
+        }
+        if (step.write_scopes && step.write_scopes.length) {
+          drawInlinePillSVG(
+            g, rxP, ryP, "scope: " + step.write_scopes.join(", "), "var(--text-muted)",
+            state.theme === "dark" ? "rgba(148,163,184,0.14)" : "rgba(100,116,139,0.10)",
+            true
+          );
+        }
       }
 
       // Optional when condition (wrapped, never truncated)
@@ -2849,6 +3097,35 @@ _JS_TEMPLATE = r"""
     commitAndRender("Added loop " + id);
   }
 
+  function addNewParallel() {
+    const ids = collectAllStepIds(state.doc.steps, new Set());
+    const id = makeUniqueId("parallel-" + (state.doc.steps.length + 1), ids);
+    const c1 = makeUniqueId(id + "-1", ids);
+    const c2 = makeUniqueId(id + "-2", ids);
+    state.doc.steps.push({
+      kind: "parallel",
+      id: id,
+      max_concurrency: 3,
+      fail_fast: false,
+      merge_strategy: "disjoint-patch",
+      steps: [
+        {
+          kind: "agent", id: c1,
+          ref: parseFlowRefJS("[agent] build::local::coder::main"),
+          write_scopes: ["src/**"], when: null
+        },
+        {
+          kind: "agent", id: c2,
+          ref: parseFlowRefJS("[agent] verify::local::tester::main"),
+          write_scopes: ["tests/**"], when: null
+        }
+      ],
+      when: null
+    });
+    state.selected = { type: "step", id: id };
+    commitAndRender("Added parallel " + id);
+  }
+
   function addNewHook() {
     const ids = new Set(state.doc.hooks.map(function (h) { return h.id; }));
     const id = makeUniqueId("hook-" + (state.doc.hooks.length + 1), ids);
@@ -2885,9 +3162,11 @@ _JS_TEMPLATE = r"""
     addGateBtn.addEventListener("click", function () { addNewGate(state.doc.steps, "gate"); });
     const addLoopBtn = el("button", { class: "btn sm", type: "button" }, "+ Loop");
     addLoopBtn.addEventListener("click", function () { addNewLoop(); });
+    const addParallelBtn = el("button", { class: "btn sm", type: "button" }, "+ Parallel");
+    addParallelBtn.addEventListener("click", function () { addNewParallel(); });
     const addHookBtn = el("button", { class: "btn sm", type: "button" }, "+ Hook");
     addHookBtn.addEventListener("click", function () { addNewHook(); });
-    toolBar.append(addGateBtn, addLoopBtn, addHookBtn);
+    toolBar.append(addGateBtn, addLoopBtn, addParallelBtn, addHookBtn);
     body.appendChild(toolBar);
 
     const errBox = el("div", { class: "field-error", style: "display:none" });
@@ -3729,12 +4008,42 @@ _JS_TEMPLATE = r"""
     let maxStepper = null;
     let untilBuilder = null;
     let chainEditor = null;
+    let parConcStepper = null;
+    let parMergeValue = step.merge_strategy || "disjoint-patch";
+    let parFailFastInput = null;
+    let harnessInput = null;
+    let profileInput = null;
+    let fallbackInput = null;
+    let scopesInput = null;
 
     if (step.kind === "loop") {
       maxStepper = createStepper(step.max_iters, 1, 50);
       untilBuilder = createConditionBuilder(step.until, { allowEmpty: false });
       addField("Max Iterations (1..50)", maxStepper.element);
       addField("Until Condition", untilBuilder.element);
+    } else if (step.kind === "parallel") {
+      parConcStepper = createStepper(step.max_concurrency || 3, 1, 16);
+      addField("Max Concurrency (1..16)", parConcStepper.element);
+      const mergeSeg = el("div", { class: "btn-row", style: "margin-top:0" });
+      ["disjoint-patch", "readonly-only"].forEach(function (modeOpt) {
+        const b = el("button", {
+          class: "btn sm" + (parMergeValue === modeOpt ? " primary" : ""),
+          type: "button"
+        }, modeOpt);
+        b.addEventListener("click", function () {
+          parMergeValue = modeOpt;
+          Array.from(mergeSeg.children).forEach(function (childBtn) {
+            childBtn.className = "btn sm" + (childBtn.textContent === modeOpt ? " primary" : "");
+          });
+        });
+        mergeSeg.appendChild(b);
+      });
+      addField("Merge Strategy", mergeSeg);
+      parFailFastInput = el("input", { type: "checkbox" });
+      parFailFastInput.checked = Boolean(step.fail_fast);
+      const ffWrap = el("label", { class: "toggle-row" });
+      ffWrap.append(el("span", null, "Fail fast on branch failure"), parFailFastInput);
+      container.appendChild(ffWrap);
     } else if (step.kind === "chain") {
       chainEditor = createRefListEditor(step.refs, {
         label: "Chained Steps (min 2)",
@@ -3753,6 +4062,22 @@ _JS_TEMPLATE = r"""
     } else {
       refPicker = createRefPicker(step.ref);
       addField("Step Target", refPicker.element);
+      if (step.kind === "agent" || step.kind === "workflow") {
+        harnessInput = el("input", { value: step.harness || "", placeholder: "optional" });
+        profileInput = el("input", { value: step.model_profile || "", placeholder: "optional" });
+        fallbackInput = el("input", {
+          value: (step.fallback_harnesses || []).join(", "),
+          placeholder: "codex, dsh"
+        });
+        scopesInput = el("input", {
+          value: formatScopeListJS(step.write_scopes || []),
+          placeholder: "src/**, tests/**"
+        });
+        addField("Harness (optional)", harnessInput);
+        addField("Model Profile (optional)", profileInput);
+        addField("Fallback Harnesses (comma-separated)", fallbackInput);
+        addField("Write Scopes (comma-separated)", scopesInput);
+      }
     }
 
     const whenBuilder = createConditionBuilder(step.when, { allowEmpty: true });
@@ -3779,6 +4104,16 @@ _JS_TEMPLATE = r"""
           step.max_iters = m;
           step.until = newUntil;
           step.when = newWhen;
+        } else if (step.kind === "parallel") {
+          const conc = parConcStepper.getValue();
+          if (isNaN(conc) || conc < 1 || conc > 16) {
+            throw new Error("max_concurrency must be 1..16");
+          }
+          step.id = newId;
+          step.max_concurrency = conc;
+          step.merge_strategy = parMergeValue;
+          step.fail_fast = Boolean(parFailFastInput.checked);
+          step.when = newWhen;
         } else if (step.kind === "chain") {
           const parsedRefs = chainEditor.getRefs();
           if (parsedRefs.length < 2) throw new Error("Chain requires >= 2 refs");
@@ -3791,6 +4126,29 @@ _JS_TEMPLATE = r"""
           step.kind = isGateRef(parsedRef) ? "gate" : parsedRef.primitive;
           step.ref = parsedRef;
           step.when = newWhen;
+          if (step.kind === "gate") {
+            delete step.harness;
+            delete step.model_profile;
+            delete step.fallback_harnesses;
+            delete step.write_scopes;
+          } else {
+            if (harnessInput) {
+              const hVal = harnessInput.value.trim();
+              step.harness = hVal || null;
+            }
+            if (profileInput) {
+              const pVal = profileInput.value.trim();
+              step.model_profile = pVal || null;
+            }
+            if (fallbackInput) {
+              step.fallback_harnesses = fallbackInput.value.split(",").map(function (s) {
+                return s.trim();
+              }).filter(Boolean);
+            }
+            if (scopesInput) {
+              step.write_scopes = parseScopeListJS(scopesInput.value);
+            }
+          }
         }
         state.selected = { type: "step", id: step.id };
         commitAndRender("Saved " + step.id);
@@ -3830,7 +4188,7 @@ _JS_TEMPLATE = r"""
     });
 
     actions.append(applyBtn, upBtn, downBtn, delBtn);
-    if (step.kind === "loop") {
+    if (step.kind === "loop" || step.kind === "parallel") {
       const addChildBtn = el("button", { class: "btn sm", type: "button" }, "+ Child");
       addChildBtn.addEventListener("click", function () {
         addNewStep(step.steps, step.id);

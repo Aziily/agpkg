@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from agpkg.adapters.base import dedupe_preserve_order, resolve_run_dir
-from agpkg.errors import AgpkgError, RunStateError
+from agpkg.errors import AgpkgError
 from agpkg.paths import (
     atomic_write_private_text,
     atomic_write_text,
@@ -40,7 +40,13 @@ from agpkg.paths import (
     write_redacted_text,
 )
 from agpkg.redaction import redact_secrets
-from agpkg.runner import append_audit_log, load_run_state, save_run_state
+from agpkg.runner import (
+    _load_and_guard_non_terminal_run,
+    _run_state_lock,
+    _save_run_state_locked,
+    append_audit_log,
+    load_run_state,
+)
 from agpkg.schema import EnvMetadata, RunState, RunStatus
 from agpkg.store import isolated_git_env
 
@@ -1125,11 +1131,13 @@ def verify_nanolize_run(
     effective_home = agpkg_home
     if effective_home is None and state is not None and state.audit_log_path:
         effective_home = Path(state.audit_log_path).expanduser().resolve().parent.parent.parent
-    run_state = (
-        state if state is not None else load_run_state(validated_id, agpkg_home=effective_home)
-    )
-    if run_state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot verify cleaned run {validated_id!r}")
+    with _run_state_lock(validated_id, effective_home):
+        run_state = _load_and_guard_non_terminal_run(
+            validated_id,
+            action="verify",
+            state=state,
+            agpkg_home=effective_home,
+        )
 
     run_dir = run_dir_for(validated_id, effective_home).resolve()
     report_path = run_dir / "report.json"
@@ -1141,12 +1149,18 @@ def verify_nanolize_run(
             "status": "FAIL_VERIFY_CMD",
             "detail": detail,
         }
-        write_redacted_json(report_path, payload)
-        run_state.status = RunStatus.FAILED
-        run_state.report_path = str(report_path)
-        save_run_state(run_state, agpkg_home=effective_home)
+        with _run_state_lock(validated_id, effective_home):
+            latest = load_run_state(validated_id, agpkg_home=effective_home)
+            if latest.status == RunStatus.CANCELLED or (run_dir / ".cancelled").exists():
+                payload["status"] = RunStatus.CANCELLED.value
+                latest.status = RunStatus.CANCELLED
+            else:
+                latest.status = RunStatus.FAILED
+            write_redacted_json(report_path, payload)
+            latest.report_path = str(report_path)
+            _save_run_state_locked(latest, agpkg_home=effective_home, preserve_terminal=True)
         append_audit_log(
-            run_state,
+            latest,
             {
                 "event": event,
                 "run_id": validated_id,
@@ -1216,12 +1230,20 @@ def verify_nanolize_run(
         "status": "PASS" if nano_verdict["ok"] else "FAIL_VERIFY_CMD",
         **nano_verdict,
     }
-    write_redacted_json(report_path, nano_payload)
-    run_state.status = RunStatus.COMPLETED if nano_verdict["ok"] else RunStatus.FAILED
-    run_state.report_path = str(report_path)
-    save_run_state(run_state, agpkg_home=effective_home)
+    with _run_state_lock(validated_id, effective_home):
+        latest = load_run_state(validated_id, agpkg_home=effective_home)
+        if latest.status == RunStatus.CANCELLED or (run_dir / ".cancelled").exists():
+            nano_payload["ok"] = False
+            nano_payload["status"] = "FAIL_ERROR"
+            nano_payload["error"] = "Run was cancelled during verification"
+            latest.status = RunStatus.CANCELLED
+        else:
+            latest.status = RunStatus.COMPLETED if nano_verdict["ok"] else RunStatus.FAILED
+        write_redacted_json(report_path, nano_payload)
+        latest.report_path = str(report_path)
+        _save_run_state_locked(latest, agpkg_home=effective_home, preserve_terminal=True)
     append_audit_log(
-        run_state,
+        latest,
         {
             "event": "nanolize_verify",
             "run_id": validated_id,

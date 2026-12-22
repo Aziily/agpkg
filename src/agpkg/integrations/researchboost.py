@@ -46,10 +46,13 @@ from agpkg.paths import (
 from agpkg.redaction import redact_secrets
 from agpkg.runner import (
     _build_exec_env,
+    _load_and_guard_non_terminal_run,
+    _run_state_lock,
+    _save_run_state_locked,
     append_audit_log,
+    commit_run_state,
     freeze_run,
     load_run_state,
-    save_run_state,
 )
 from agpkg.schema import FreezeManifest, RunState, RunStatus, load_recipe
 from agpkg.workspace import capture_git_diff
@@ -317,12 +320,19 @@ def freeze_rba_phase1(
     }
     write_redacted_json(manifest_json_path, manifest_payload)
 
-    state = load_run_state(validated_id, agpkg_home=agpkg_home)
-    state.active_phase = 2
-    state.metadata["rba_judge_manifest_path"] = str(manifest_json_path)
-    state.metadata["rba_judge_sha256_path"] = str(judge_sha256_path)
-    state.metadata["rba_frozen_file_count"] = len(judge_files)
-    save_run_state(state, agpkg_home=agpkg_home)
+    def _apply_phase1(latest: RunState) -> None:
+        latest.active_phase = 2
+        latest.metadata["rba_judge_manifest_path"] = str(manifest_json_path)
+        latest.metadata["rba_judge_sha256_path"] = str(judge_sha256_path)
+        latest.metadata["rba_frozen_file_count"] = len(judge_files)
+
+    state = commit_run_state(
+        validated_id,
+        _apply_phase1,
+        agpkg_home=agpkg_home,
+        reject_terminal=True,
+        action="freeze phase1 for",
+    )
 
     summary: dict[str, Any] = {
         "run_id": state.run_id,
@@ -517,16 +527,15 @@ def verify_rba_accept_gate(
     8. Persist redacted ``report.json``, transition run status, and append to ``audit.jsonl``.
     """
     validated_id = validate_run_id(run_id)
-    state = load_run_state(validated_id, agpkg_home=agpkg_home)
-    if state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot verify cleaned run {validated_id!r}")
-
-    if sandbox_override is not None:
-        resolve_effective_sandbox(sandbox_override.strip())
-
-    load_recipe(state.recipe_path)
-    state.status = RunStatus.VERIFYING
-    save_run_state(state, agpkg_home=agpkg_home)
+    with _run_state_lock(validated_id, agpkg_home):
+        state = _load_and_guard_non_terminal_run(
+            validated_id, action="verify", agpkg_home=agpkg_home
+        )
+        if sandbox_override is not None:
+            resolve_effective_sandbox(sandbox_override.strip())
+        load_recipe(state.recipe_path)
+        state.status = RunStatus.VERIFYING
+        _save_run_state_locked(state, agpkg_home=agpkg_home, preserve_terminal=True)
 
     run_dir = run_dir_for(validated_id, agpkg_home)
     ws = Path(state.workspace_dir).expanduser().resolve()
@@ -539,15 +548,33 @@ def verify_rba_accept_gate(
         verdict.setdefault("missing_files", [])
         verdict.setdefault("unexpected_files", [])
         verdict.setdefault("min_speedup", min_speedup)
-        diff_path = capture_git_diff(ws, run_dir / "diff.patch", exclude_paths=state.hidden_paths)
+        diff_path = capture_git_diff(
+            ws,
+            run_dir / "diff.patch",
+            exclude_paths=state.hidden_paths,
+            run_dir=run_dir,
+        )
         verdict["diff_path"] = str(diff_path) if diff_path else None
-        write_redacted_json(report_path, verdict)
 
-        state.status = RunStatus.COMPLETED if verdict.get("ok") else RunStatus.FAILED
-        state.report_path = str(report_path)
-        save_run_state(state, agpkg_home=agpkg_home)
+        with _run_state_lock(validated_id, agpkg_home):
+            from agpkg.runner import load_run_state as _reload_state
+
+            latest = _reload_state(validated_id, agpkg_home=agpkg_home)
+            if latest.status == RunStatus.CANCELLED or (run_dir / ".cancelled").exists():
+                verdict["ok"] = False
+                verdict["status"] = "FAIL_ERROR"
+                problems = list(verdict.get("problems") or [])
+                if "Run was cancelled during verification" not in problems:
+                    problems.append("Run was cancelled during verification")
+                verdict["problems"] = problems
+                latest.status = RunStatus.CANCELLED
+            else:
+                latest.status = RunStatus.COMPLETED if verdict.get("ok") else RunStatus.FAILED
+            write_redacted_json(report_path, verdict)
+            latest.report_path = str(report_path)
+            _save_run_state_locked(latest, agpkg_home=agpkg_home, preserve_terminal=True)
         append_audit_log(
-            state,
+            latest,
             {
                 "event": "rba_verify_accept_gate",
                 "run_id": validated_id,

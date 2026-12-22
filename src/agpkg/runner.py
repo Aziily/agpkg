@@ -6,7 +6,6 @@ import contextlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import time
 import uuid
@@ -43,6 +42,17 @@ from agpkg.paths import (
     write_redacted_json,
 )
 from agpkg.redaction import redact_secrets
+from agpkg.run_control import (
+    _interprocess_lock,
+    _validate_cleanup_workspace,
+    append_run_event,
+    clear_run_pid,
+    safe_cleanup_run_workspace,
+    terminate_verified_run_processes,
+)
+from agpkg.run_control import (
+    _terminate_pid as _terminate_pid,
+)
 from agpkg.schema import (
     FreezeManifest,
     HarnessName,
@@ -92,6 +102,42 @@ _SAFE_BASELINE_ENV_VARS: frozenset[str] = frozenset(
 )
 
 
+def _run_state_lock(run_id: str, agpkg_home: Path | None = None):
+    validated_id = validate_run_id(run_id)
+    rdir = run_dir_for(validated_id, agpkg_home)
+    return _interprocess_lock(rdir / ".state.lock")
+
+
+def _load_and_guard_non_terminal_run(
+    validated_id: str,
+    *,
+    action: str,
+    state: RunState | None = None,
+    agpkg_home: Path | None = None,
+) -> RunState:
+    """Enforce centralized CLEANED/CANCELLED terminal-state guard against fresh disk state."""
+    if state is not None and state.status in (RunStatus.CLEANED, RunStatus.CANCELLED):
+        raise RunStateError(
+            f"Cannot {action} {state.status.value.lower()} run {validated_id!r}"
+        )
+    rdir = run_dir_for(validated_id, agpkg_home)
+    if (rdir / ".cancelled").exists() or (rdir / ".cancelled").is_symlink():
+        raise RunStateError(f"Cannot {action} cancelled run {validated_id!r}")
+    disk_state: RunState | None = None
+    state_path = rdir / "state.json"
+    if state_path.is_file():
+        disk_state = load_run_state(validated_id, agpkg_home=agpkg_home)
+    if disk_state is not None and disk_state.status in (RunStatus.CLEANED, RunStatus.CANCELLED):
+        raise RunStateError(
+            f"Cannot {action} {disk_state.status.value.lower()} run {validated_id!r}"
+        )
+    if state is not None:
+        return state
+    if disk_state is not None:
+        return disk_state
+    return load_run_state(validated_id, agpkg_home=agpkg_home)
+
+
 def _generate_run_id(agent_name: str) -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
     suffix = uuid.uuid4().hex[:8]
@@ -100,7 +146,10 @@ def _generate_run_id(agent_name: str) -> str:
 
 def load_run_state(run_id: str, agpkg_home: Path | None = None) -> RunState:
     """Load persisted RunState from $AGPKG_HOME/runs/<run_id>/state.json."""
-    state_path = run_dir_for(run_id, agpkg_home) / "state.json"
+    rdir = run_dir_for(run_id, agpkg_home)
+    state_path = rdir / "state.json"
+    if state_path.is_symlink():
+        raise RunStateError(f"Refusing symlinked run state {state_path}")
     if not state_path.is_file():
         raise RunStateError(f"Run state not found for run_id={run_id!r} ({state_path})")
     try:
@@ -110,12 +159,62 @@ def load_run_state(run_id: str, agpkg_home: Path | None = None) -> RunState:
         raise RunStateError(f"Failed to load run state {state_path}: {exc}") from exc
 
 
-def save_run_state(state: RunState, agpkg_home: Path | None = None) -> Path:
-    """Persist RunState atomically with secret redaction."""
+def _save_run_state_locked(
+    state: RunState,
+    *,
+    agpkg_home: Path | None = None,
+    preserve_terminal: bool = True,
+) -> Path:
+    """Write RunState atomically with 0600 perms while preserving terminal state on disk."""
+    validated_id = validate_run_id(state.run_id)
+    rdir = run_dir_for(validated_id, agpkg_home)
+    state_path = rdir / "state.json"
+    validate_run_artifact_path(state_path, rdir, label="run state")
+    if preserve_terminal:
+        if (rdir / ".cancelled").exists():
+            state.status = RunStatus.CANCELLED
+        elif state_path.is_file():
+            with contextlib.suppress(RunStateError):
+                disk = load_run_state(validated_id, agpkg_home=agpkg_home)
+                if disk.status == RunStatus.CANCELLED:
+                    state.status = RunStatus.CANCELLED
+                elif disk.status == RunStatus.CLEANED and state.status != RunStatus.CANCELLED:
+                    state.status = RunStatus.CLEANED
+                if disk.workspace_cleaned:
+                    state.workspace_cleaned = True
+                    state.metadata["cleaned"] = True
     state.updated_at = datetime.now(UTC).isoformat()
-    state_path = run_dir_for(state.run_id, agpkg_home) / "state.json"
     write_redacted_json(state_path, state.model_dump(mode="json"))
     return state_path
+
+
+def commit_run_state(
+    run_id: str,
+    mutate_fn: Callable[[RunState], None],
+    *,
+    agpkg_home: Path | None = None,
+    reject_terminal: bool = False,
+    action: str = "update",
+) -> RunState:
+    """Atomically read-modify-write RunState under .state.lock, preserving cancellation."""
+    validated_id = validate_run_id(run_id)
+    with _run_state_lock(validated_id, agpkg_home):
+        if reject_terminal:
+            latest = _load_and_guard_non_terminal_run(
+                validated_id, action=action, agpkg_home=agpkg_home
+            )
+        else:
+            latest = load_run_state(validated_id, agpkg_home=agpkg_home)
+        mutate_fn(latest)
+        _save_run_state_locked(latest, agpkg_home=agpkg_home, preserve_terminal=True)
+        return latest
+
+
+def save_run_state(state: RunState, agpkg_home: Path | None = None) -> Path:
+    """Persist RunState atomically under .state.lock with 0600 permissions and redaction."""
+    validated_id = validate_run_id(state.run_id)
+    with _run_state_lock(validated_id, agpkg_home):
+        return _save_run_state_locked(state, agpkg_home=agpkg_home, preserve_terminal=True)
 
 
 def append_audit_log(state: RunState, entry: dict[str, Any]) -> None:
@@ -168,87 +267,104 @@ def create_run(
         validate_run_id(run_id) if run_id is not None else _generate_run_id(recipe.agent.name)
     )
     run_dir = run_dir_for(resolved_run_id, agpkg_home)
-    if (run_dir / "state.json").exists():
-        raise RunStateError(f"Run already exists: {resolved_run_id!r}")
-
     run_dir_existed = run_dir.exists()
-    run_dir.mkdir(parents=True, exist_ok=True)
-    workspace_dir: Path | None = None
-    worktree_branch: str | None = None
     try:
-        workspace_dir, worktree_branch = prepare_workspace(
-            target_repo=target_repo,
-            run_dir=run_dir,
-            mode=recipe.isolation.workspace_mode,
-            run_id=resolved_run_id,
-        )
-        if recipe.isolation.hidden_paths and not defer_hidden_seal:
-            _, sealed = seal_workspace_for_hidden_paths(
-                workspace_dir,
-                recipe.isolation.hidden_paths,
-                target_repo=target_repo,
-                worktree_branch=worktree_branch,
-            )
-            if sealed:
-                worktree_branch = None
-
-        frozen_manifest_path: str | None = None
-        if not skip_initial_freeze and (
-            recipe.fidelity.hash_protected_globs or recipe.isolation.readonly_paths
-        ):
-            manifest = build_freeze_manifest(
-                workspace_dir,
-                globs=recipe.fidelity.hash_protected_globs,
-                protected_dirs=recipe.isolation.readonly_paths,
-            )
-            manifest_file = run_dir / "freeze_manifest.json"
-            write_redacted_json(manifest_file, manifest.model_dump(mode="json"))
-            frozen_manifest_path = str(manifest_file)
-
-        audit_log_path = str(run_dir / "audit.jsonl")
-        state = RunState(
-            run_id=resolved_run_id,
-            agent_name=recipe.agent.name,
-            recipe_path=str(recipe_path.expanduser().resolve()),
-            status=RunStatus.PREPARED,
-            harness=list(harness) if harness else [],
-            model_profile=model_profile,
-            mode=mode,
-            target_repo=str(target_repo.expanduser().resolve()),
-            workspace_dir=str(workspace_dir),
-            workspace_mode=recipe.isolation.workspace_mode,
-            worktree_branch=worktree_branch,
-            sandbox=recipe.isolation.sandbox,
-            readonly_paths=list(recipe.isolation.readonly_paths),
-            hidden_paths=list(recipe.isolation.hidden_paths),
-            extra_expose_paths=list(recipe.isolation.extra_expose_paths),
-            frozen_manifest_path=frozen_manifest_path,
-            audit_log_path=audit_log_path,
-            active_phase=phase,
-        )
-        save_run_state(state, agpkg_home=agpkg_home)
-        append_audit_log(
-            state,
-            {
-                "event": "run_created",
-                "run_id": state.run_id,
-                "agent_name": state.agent_name,
-                "workspace_mode": state.workspace_mode,
-                "sandbox": state.sandbox,
-                "phase": phase,
-            },
-        )
-        return state
-    except BaseException:
-        if workspace_dir is not None:
-            with contextlib.suppress(Exception):
-                cleanup_workspace(
-                    target_repo=target_repo,
-                    workspace_dir=workspace_dir,
-                    mode=recipe.isolation.workspace_mode,
-                    worktree_branch=worktree_branch,
+        with _run_state_lock(resolved_run_id, agpkg_home):
+            if (run_dir / ".cancelled").exists() or (run_dir / ".cancelled").is_symlink():
+                raise RunStateError(
+                    f"Cannot create run {resolved_run_id!r}: parent cancellation already recorded"
                 )
-        if not run_dir_existed and run_dir.exists():
+            if (run_dir / "state.json").exists():
+                raise RunStateError(f"Run already exists: {resolved_run_id!r}")
+
+            run_dir.mkdir(parents=True, exist_ok=True)
+            workspace_dir: Path | None = None
+            worktree_branch: str | None = None
+            try:
+                workspace_dir, worktree_branch = prepare_workspace(
+                    target_repo=target_repo,
+                    run_dir=run_dir,
+                    mode=recipe.isolation.workspace_mode,
+                    run_id=resolved_run_id,
+                )
+                if recipe.isolation.hidden_paths and not defer_hidden_seal:
+                    _, sealed = seal_workspace_for_hidden_paths(
+                        workspace_dir,
+                        recipe.isolation.hidden_paths,
+                        target_repo=target_repo,
+                        worktree_branch=worktree_branch,
+                    )
+                    if sealed:
+                        worktree_branch = None
+
+                frozen_manifest_path: str | None = None
+                if not skip_initial_freeze and (
+                    recipe.fidelity.hash_protected_globs or recipe.isolation.readonly_paths
+                ):
+                    manifest = build_freeze_manifest(
+                        workspace_dir,
+                        globs=recipe.fidelity.hash_protected_globs,
+                        protected_dirs=recipe.isolation.readonly_paths,
+                    )
+                    manifest_file = run_dir / "freeze_manifest.json"
+                    write_redacted_json(manifest_file, manifest.model_dump(mode="json"))
+                    frozen_manifest_path = str(manifest_file)
+
+                audit_log_path = str(run_dir / "audit.jsonl")
+                state = RunState(
+                    run_id=resolved_run_id,
+                    agent_name=recipe.agent.name,
+                    recipe_path=str(recipe_path.expanduser().resolve()),
+                    status=RunStatus.PREPARED,
+                    harness=list(harness) if harness else [],
+                    model_profile=model_profile,
+                    mode=mode,
+                    target_repo=str(target_repo.expanduser().resolve()),
+                    workspace_dir=str(workspace_dir),
+                    workspace_mode=recipe.isolation.workspace_mode,
+                    worktree_branch=worktree_branch,
+                    sandbox=recipe.isolation.sandbox,
+                    readonly_paths=list(recipe.isolation.readonly_paths),
+                    hidden_paths=list(recipe.isolation.hidden_paths),
+                    extra_expose_paths=list(recipe.isolation.extra_expose_paths),
+                    frozen_manifest_path=frozen_manifest_path,
+                    audit_log_path=audit_log_path,
+                    active_phase=phase,
+                )
+                _save_run_state_locked(state, agpkg_home=agpkg_home, preserve_terminal=False)
+                append_audit_log(
+                    state,
+                    {
+                        "event": "run_created",
+                        "run_id": state.run_id,
+                        "agent_name": state.agent_name,
+                        "workspace_mode": state.workspace_mode,
+                        "sandbox": state.sandbox,
+                        "phase": phase,
+                    },
+                )
+                with contextlib.suppress(AgpkgError, OSError):
+                    append_run_event(
+                        state.run_id,
+                        "run_created",
+                        harness=",".join(state.harness),
+                        status=state.status.value,
+                        detail={"agent_name": state.agent_name, "phase": phase},
+                        agpkg_home=agpkg_home,
+                    )
+                return state
+            except BaseException:
+                if workspace_dir is not None:
+                    with contextlib.suppress(Exception):
+                        cleanup_workspace(
+                            target_repo=target_repo,
+                            workspace_dir=workspace_dir,
+                            mode=recipe.isolation.workspace_mode,
+                            worktree_branch=worktree_branch,
+                        )
+                raise
+    except BaseException:
+        if not run_dir_existed and run_dir.exists() and not (run_dir / ".cancelled").exists():
             with contextlib.suppress(Exception):
                 _rmtree_force(run_dir)
         raise
@@ -417,26 +533,27 @@ def exec_in_run(
 ) -> dict[str, Any]:
     """Execute a command inside the run's sandbox and record redacted audit logs."""
     validated_id = validate_run_id(run_id)
-    state = load_run_state(validated_id, agpkg_home=agpkg_home)
-    if state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot execute command in cleaned run {validated_id!r}")
+    with _run_state_lock(validated_id, agpkg_home):
+        state = _load_and_guard_non_terminal_run(
+            validated_id, action="execute command in", agpkg_home=agpkg_home
+        )
 
-    recipe, _ = load_recipe(state.recipe_path)
+        recipe, _ = load_recipe(state.recipe_path)
 
-    if role_id is not None:
-        role = next((r for r in recipe.roles if r.id == role_id), None)
-        if role is None:
-            raise RunStateError(
-                f"Role {role_id!r} not found in recipe {state.agent_name!r}"
-            )
+        if role_id is not None:
+            role = next((r for r in recipe.roles if r.id == role_id), None)
+            if role is None:
+                raise RunStateError(
+                    f"Role {role_id!r} not found in recipe {state.agent_name!r}"
+                )
 
-    requested_sandbox = _resolve_requested_sandbox(state, sandbox_override)
+        requested_sandbox = _resolve_requested_sandbox(state, sandbox_override)
 
-    effective_sandbox, _ = resolve_effective_sandbox(requested_sandbox)
+        effective_sandbox, _ = resolve_effective_sandbox(requested_sandbox)
 
-    if state.status == RunStatus.PREPARED:
-        state.status = RunStatus.RUNNING
-        save_run_state(state, agpkg_home=agpkg_home)
+        if state.status == RunStatus.PREPARED:
+            state.status = RunStatus.RUNNING
+            save_run_state(state, agpkg_home=agpkg_home)
 
     env = _build_exec_env(
         state,
@@ -488,9 +605,10 @@ def freeze_run(
 ) -> FreezeManifest:
     """Update protected/hidden paths on a run and snapshot SHA-256 freeze_manifest.json."""
     validated_id = validate_run_id(run_id)
-    run_state = state if state is not None else load_run_state(validated_id, agpkg_home=agpkg_home)
-    if run_state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot freeze cleaned run {validated_id!r}")
+    with _run_state_lock(validated_id, agpkg_home):
+        run_state = _load_and_guard_non_terminal_run(
+            validated_id, action="freeze", state=state, agpkg_home=agpkg_home
+        )
 
     loaded_recipe = recipe if recipe is not None else load_recipe(run_state.recipe_path)[0]
     run_state.readonly_paths = _dedup_preserve([*run_state.readonly_paths, *extra_protect])
@@ -515,10 +633,28 @@ def freeze_run(
 
     run_dir = run_dir_for(validated_id, agpkg_home)
     manifest_file = run_dir / "freeze_manifest.json"
+    validate_run_artifact_path(manifest_file, run_dir, label="freeze manifest")
     write_redacted_json(manifest_file, manifest.model_dump(mode="json"))
 
-    run_state.frozen_manifest_path = str(manifest_file)
-    save_run_state(run_state, agpkg_home=agpkg_home)
+    sealed_hidden = bool(run_state.hidden_paths and run_state.worktree_branch is None)
+    new_readonly = list(run_state.readonly_paths)
+    new_hidden = list(run_state.hidden_paths)
+
+    def _apply_freeze(latest: RunState) -> None:
+        latest.readonly_paths = _dedup_preserve([*latest.readonly_paths, *new_readonly])
+        latest.hidden_paths = _dedup_preserve([*latest.hidden_paths, *new_hidden])
+        if sealed_hidden:
+            latest.worktree_branch = None
+            latest.metadata["history_sealed_hidden_paths"] = list(latest.hidden_paths)
+        latest.frozen_manifest_path = str(manifest_file)
+
+    run_state = commit_run_state(
+        validated_id,
+        _apply_freeze,
+        agpkg_home=agpkg_home,
+        reject_terminal=True,
+        action="freeze",
+    )
     append_audit_log(
         run_state,
         {
@@ -544,13 +680,14 @@ def verify_run(
 ) -> VerifyResult:
     """Independently verify freeze manifest integrity and run recipe verify_command."""
     validated_id = validate_run_id(run_id)
-    run_state = state if state is not None else load_run_state(validated_id, agpkg_home=agpkg_home)
-    if run_state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot verify cleaned run {validated_id!r}")
+    with _run_state_lock(validated_id, agpkg_home):
+        run_state = _load_and_guard_non_terminal_run(
+            validated_id, action="verify", state=state, agpkg_home=agpkg_home
+        )
 
-    loaded_recipe = recipe if recipe is not None else load_recipe(run_state.recipe_path)[0]
-    run_state.status = RunStatus.VERIFYING
-    save_run_state(run_state, agpkg_home=agpkg_home)
+        loaded_recipe = recipe if recipe is not None else load_recipe(run_state.recipe_path)[0]
+        run_state.status = RunStatus.VERIFYING
+        save_run_state(run_state, agpkg_home=agpkg_home)
 
     run_dir = run_dir_for(validated_id, agpkg_home)
     workspace_dir = Path(run_state.workspace_dir)
@@ -561,11 +698,47 @@ def verify_run(
         *,
         audit_payload: dict[str, Any],
     ) -> VerifyResult:
-        write_redacted_json(report_path, result.model_dump(mode="json"))
-        run_state.status = RunStatus.COMPLETED if result.ok else RunStatus.FAILED
-        run_state.report_path = str(report_path)
-        save_run_state(run_state, agpkg_home=agpkg_home)
-        append_audit_log(run_state, audit_payload)
+        with _run_state_lock(validated_id, agpkg_home):
+            latest = load_run_state(validated_id, agpkg_home=agpkg_home)
+            cancelled_on_disk = (
+                latest.status == RunStatus.CANCELLED
+                or run_state.status == RunStatus.CANCELLED
+                or (run_dir / ".cancelled").exists()
+            )
+            if cancelled_on_disk:
+                err_msg = (
+                    result.error
+                    or result.details.get("error")
+                    or "Run was cancelled during verification"
+                )
+                result = result.model_copy(
+                    update={
+                        "ok": False,
+                        "status": "FAIL_ERROR",
+                        "error": err_msg,
+                        "details": {
+                            **result.details,
+                            "error": err_msg,
+                            "cancelled": True,
+                        },
+                    }
+                )
+                latest.status = RunStatus.CANCELLED
+            else:
+                latest.status = RunStatus.COMPLETED if result.ok else RunStatus.FAILED
+            write_redacted_json(report_path, result.model_dump(mode="json"))
+            latest.report_path = str(report_path)
+            _save_run_state_locked(latest, agpkg_home=agpkg_home, preserve_terminal=True)
+        append_audit_log(latest, audit_payload)
+        with contextlib.suppress(AgpkgError, OSError):
+            append_run_event(
+                validated_id,
+                "run_verified",
+                harness=",".join(latest.harness),
+                status=latest.status.value,
+                detail={"ok": result.ok, "verify_status": result.status},
+                agpkg_home=agpkg_home,
+            )
         return result
 
     # 1. Check SHA-256 freeze manifest FIRST before executing any verify command.
@@ -635,6 +808,7 @@ def verify_run(
                 workspace_dir,
                 run_dir / "diff.patch",
                 exclude_paths=run_state.hidden_paths,
+                run_dir=run_dir,
             )
             result = VerifyResult(
                 run_id=validated_id,
@@ -713,6 +887,7 @@ def verify_run(
         workspace_dir,
         run_dir / "diff.patch",
         exclude_paths=run_state.hidden_paths,
+        run_dir=run_dir,
     )
     result = VerifyResult(
         run_id=validated_id,
@@ -723,6 +898,7 @@ def verify_run(
         verify_stdout=verify_stdout,
         verify_stderr=verify_stderr,
         diff_path=str(diff_path) if diff_path else None,
+        error=details.get("error"),
         details=details,
     )
     return _finalize_verify(
@@ -735,103 +911,6 @@ def verify_run(
             "diff_path": result.diff_path,
         },
     )
-
-
-def _is_pid_alive(pid: int) -> bool:
-    try:
-        reaped, _ = os.waitpid(pid, os.WNOHANG)
-        if reaped == pid:
-            return False
-    except ChildProcessError:
-        pass
-    except ProcessLookupError:
-        return False
-
-    proc_stat = Path(f"/proc/{pid}/stat")
-    if proc_stat.is_file():
-        try:
-            content = proc_stat.read_text(encoding="utf-8", errors="ignore")
-            rparen = content.rfind(")")
-            if rparen != -1:
-                state_char = content[rparen + 2 : rparen + 3]
-                if state_char == "Z":
-                    with contextlib.suppress(ChildProcessError, ProcessLookupError):
-                        os.waitpid(pid, os.WNOHANG)
-                    return False
-        except OSError:
-            pass
-    elif not Path("/proc").is_dir():
-        # macOS / BSD fallback: detect zombie processes when /proc is absent.
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            ps_proc = subprocess.run(
-                ["ps", "-o", "stat=", "-p", str(pid)],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=3.0,
-                check=False,
-            )
-            ps_state = ps_proc.stdout.strip()
-            if ps_proc.returncode == 0 and ps_state.startswith("Z"):
-                with contextlib.suppress(ChildProcessError, ProcessLookupError):
-                    os.waitpid(pid, os.WNOHANG)
-                return False
-
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
-def _signal_pid_or_group(pid: int, sig: int) -> None:
-    """Signal pid's process group only when pid leads a distinct process group."""
-    use_pg = False
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        pgid = os.getpgid(pid)
-        if pgid == pid and pgid != os.getpgrp():
-            use_pg = True
-    if use_pg:
-        try:
-            os.killpg(pid, sig)
-            return
-        except ProcessLookupError:
-            pass
-    os.kill(pid, sig)
-
-
-def _terminate_pid(pid: int, grace_s: float = 2.0) -> bool:
-    if pid <= 0 or pid == os.getpid():
-        return False
-    if not _is_pid_alive(pid):
-        return False
-
-    try:
-        _signal_pid_or_group(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        return False
-
-    deadline = time.monotonic() + grace_s
-    while time.monotonic() < deadline:
-        if not _is_pid_alive(pid):
-            return True
-        time.sleep(0.05)
-
-    try:
-        _signal_pid_or_group(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
-
-    kill_deadline = time.monotonic() + 1.0
-    while time.monotonic() < kill_deadline:
-        if not _is_pid_alive(pid):
-            return True
-        time.sleep(0.05)
-    return not _is_pid_alive(pid)
 
 
 def _prune_empty_harness_parents(file_path: Path, target_repo: Path) -> None:
@@ -899,10 +978,20 @@ def finish_run(
     *,
     agpkg_home: Path | None = None,
     cleanup: bool = True,
+    preserve_outcome: bool = False,
 ) -> dict[str, Any]:
-    """Terminate tracked background processes, run cleanup_command, and remove temporary state."""
+    """Terminate verified background processes, run cleanup_command, and clean workspace safely."""
     validated_id = validate_run_id(run_id)
-    state = load_run_state(validated_id, agpkg_home=agpkg_home)
+    rdir = run_dir_for(validated_id, agpkg_home)
+    with _run_state_lock(validated_id, agpkg_home):
+        state = load_run_state(validated_id, agpkg_home=agpkg_home)
+        killed_pids, remaining_pids, _ = terminate_verified_run_processes(
+            rdir,
+            validated_id,
+            state_data=state.model_dump(mode="json"),
+            grace_s=2.0,
+            allow_direct_children=True,
+        )
 
     recipe: Recipe | None = None
     try:
@@ -910,53 +999,132 @@ def finish_run(
     except AgpkgError:
         recipe = None
 
-    killed_pids: list[int] = []
-    remaining_pids: list[int] = []
-    for pid in list(state.background_pids):
-        if _terminate_pid(pid):
-            killed_pids.append(pid)
-        elif _is_pid_alive(pid):
-            remaining_pids.append(pid)
-
     cleanup_command_rc: int | None = None
     if recipe is not None and recipe.fidelity.cleanup_command.strip():
-        cleanup_env = _build_exec_env(
-            state,
-            agpkg_home,
-            env_passthrough=recipe.runtime.env_passthrough,
-            isolate_caches=True,
-            recipe=recipe,
-        )
-        ws_path = Path(state.workspace_dir)
-        target_path = Path(state.target_repo)
-        cwd = ws_path if ws_path.is_dir() else (target_path if target_path.is_dir() else Path.cwd())
+        validated_ws_for_cmd: Path | None = None
         try:
-            proc = subprocess.run(
-                ["/bin/sh", "-c", recipe.fidelity.cleanup_command],
-                cwd=str(cwd),
-                env=cleanup_env,
-                capture_output=True,
-                text=True,
-                timeout=30.0,
-                check=False,
+            ws_cand, _, _, _ = _validate_cleanup_workspace(
+                rdir,
+                str(state.workspace_dir or "").strip(),
+                target_repo_raw=str(state.target_repo or "").strip(),
+                mode_raw=str(state.workspace_mode or "git-worktree"),
+                worktree_branch=state.worktree_branch,
+                run_id=validated_id,
             )
-            cleanup_command_rc = proc.returncode
-        except (subprocess.TimeoutExpired, OSError):
-            cleanup_command_rc = -1
+            if ws_cand.is_dir():
+                validated_ws_for_cmd = ws_cand
+        except RunStateError:
+            validated_ws_for_cmd = None
+        if validated_ws_for_cmd is not None:
+            cleanup_env = _build_exec_env(
+                state,
+                agpkg_home,
+                env_passthrough=recipe.runtime.env_passthrough,
+                isolate_caches=True,
+                recipe=recipe,
+            )
+            try:
+                proc = subprocess.run(
+                    ["/bin/sh", "-c", recipe.fidelity.cleanup_command],
+                    cwd=str(validated_ws_for_cmd),
+                    env=cleanup_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                cleanup_command_rc = proc.returncode
+            except (subprocess.TimeoutExpired, OSError):
+                cleanup_command_rc = -1
+
+    def _is_safe_cleanup_artifact(candidate: Path, allowed_roots: Sequence[Path]) -> bool:
+        if candidate.is_symlink():
+            return False
+        resolved_cand = candidate.resolve(strict=False)
+        for root in allowed_roots:
+            if resolved_cand == root or not is_same_or_parent(root, resolved_cand):
+                continue
+            cur = candidate
+            symlinked_ancestor = False
+            while cur != cur.parent:
+                if cur.is_symlink():
+                    symlinked_ancestor = True
+                    break
+                if cur.resolve(strict=False) == root:
+                    break
+                cur = cur.parent
+            if not symlinked_ancestor:
+                return True
+        return False
 
     removed_files: list[str] = []
     restored_existing_paths: set[Path] = set()
+    restore_manifests: list[Any] = []
     target_repo = Path(state.target_repo)
     if cleanup:
+        ws_checked, repo_checked, _, _ = _validate_cleanup_workspace(
+            rdir,
+            str(state.workspace_dir or "").strip(),
+            target_repo_raw=str(state.target_repo or "").strip(),
+            mode_raw=str(state.workspace_mode or "git-worktree"),
+            worktree_branch=state.worktree_branch,
+            run_id=validated_id,
+        )
+        allowed_cleanup_roots: list[Path] = [
+            rdir.resolve(),
+            ws_checked.resolve(strict=False),
+        ]
+        allowed_exact_files: set[Path] = set()
+        if repo_checked is not None:
+            for dotdir in (".claude", ".agents", ".codex", ".dsh", ".gemini", ".opencode"):
+                allowed_cleanup_roots.append(repo_checked / dotdir)
+            for exact_cfg in (".mcp.json", "opencode.json"):
+                allowed_exact_files.add(repo_checked / exact_cfg)
+
+        def _is_owned_cleanup_target(candidate: Path) -> bool:
+            if _is_safe_cleanup_artifact(candidate, allowed_cleanup_roots):
+                return True
+            if candidate.is_symlink():
+                return False
+            resolved_cand = candidate.resolve(strict=False)
+            return resolved_cand in allowed_exact_files and not candidate.parent.is_symlink()
+
+        # Phase 1: Validate ALL restore manifests & generated artifacts BEFORE any mutation.
         restore_manifests = list(state.metadata.get("mcp_restore_manifests", []))
         already_restored = bool(state.metadata.get("mcp_restored"))
+        validated_restore_items: list[
+            tuple[dict[str, Any] | None, Path | None, Path | None]
+        ] = []
         for entry in restore_manifests:
             manifest_dict, manifest_path = _load_mcp_restore_entry(entry)
             if manifest_dict is None and manifest_path is None:
                 continue
-
+            if manifest_path is not None and not _is_safe_cleanup_artifact(
+                manifest_path, [rdir.resolve()]
+            ):
+                raise RunStateError(
+                    f"Refusing unsafe MCP restore manifest outside run dir: {manifest_path}"
+                )
             raw_cfg = manifest_dict.get("config_path") if isinstance(manifest_dict, dict) else None
             cfg_path = Path(raw_cfg).expanduser() if isinstance(raw_cfg, str) and raw_cfg else None
+            if cfg_path is not None and not _is_owned_cleanup_target(cfg_path):
+                raise RunStateError(
+                    f"Refusing unsafe MCP config cleanup path outside owned scope: {cfg_path}"
+                )
+            validated_restore_items.append((manifest_dict, manifest_path, cfg_path))
+
+        generated_candidates = [
+            Path(raw_path).expanduser()
+            for raw_path in _dedup_preserve([*state.generated_files, *state.mcp_configs])
+        ]
+        for file_path in generated_candidates:
+            if not _is_owned_cleanup_target(file_path):
+                raise RunStateError(
+                    f"Refusing unsafe generated artifact cleanup outside owned scope: {file_path}"
+                )
+
+        # Phase 2: Perform MCP restores and unlink validated artifacts.
+        for manifest_dict, manifest_path, cfg_path in validated_restore_items:
             existed_in_manifest = bool(
                 manifest_dict.get("existed", False) if isinstance(manifest_dict, dict) else False
             )
@@ -979,8 +1147,7 @@ def finish_run(
         if restore_manifests:
             state.metadata["mcp_restored"] = True
 
-        for raw_path in _dedup_preserve([*state.generated_files, *state.mcp_configs]):
-            file_path = Path(raw_path).expanduser()
+        for file_path in generated_candidates:
             if file_path.resolve(strict=False) in restored_existing_paths:
                 continue
             if file_path.is_file() or file_path.is_symlink():
@@ -995,19 +1162,29 @@ def finish_run(
                 _prune_empty_harness_parents(file_path, target_repo)
 
     workspace_cleaned = False
-    if cleanup:
-        cleanup_workspace(
-            target_repo=target_repo,
-            workspace_dir=Path(state.workspace_dir),
-            mode=state.workspace_mode,
-            worktree_branch=state.worktree_branch,
-        )
-        workspace_cleaned = True
+    with _run_state_lock(validated_id, agpkg_home):
+        latest_state = load_run_state(validated_id, agpkg_home=agpkg_home)
+        if cleanup:
+            workspace_cleaned = safe_cleanup_run_workspace(
+                rdir,
+                target_repo_raw=str(latest_state.target_repo or "").strip(),
+                workspace_raw=str(latest_state.workspace_dir or "").strip(),
+                mode_raw=str(latest_state.workspace_mode or "git-worktree"),
+                worktree_branch=latest_state.worktree_branch,
+            )
 
-    state.background_pids = remaining_pids
-    if cleanup:
-        state.status = RunStatus.CLEANED
-    save_run_state(state, agpkg_home=agpkg_home)
+        state = latest_state
+        state.background_pids = remaining_pids
+        if restore_manifests and cleanup:
+            state.metadata["mcp_restored"] = True
+        if workspace_cleaned:
+            state.workspace_cleaned = True
+            state.metadata["cleaned"] = True
+        if state.status == RunStatus.CANCELLED:
+            state.status = RunStatus.CANCELLED
+        elif cleanup and not preserve_outcome:
+            state.status = RunStatus.CLEANED
+        _save_run_state_locked(state, agpkg_home=agpkg_home, preserve_terminal=True)
 
     summary: dict[str, Any] = {
         "run_id": state.run_id,
@@ -1019,6 +1196,16 @@ def finish_run(
         "workspace_cleaned": workspace_cleaned,
     }
     append_audit_log(state, {"event": "finish", **summary})
+    with contextlib.suppress(AgpkgError, OSError):
+        clear_run_pid(state.run_id, agpkg_home=agpkg_home)
+        append_run_event(
+            state.run_id,
+            "run_finished",
+            harness=",".join(state.harness),
+            status=state.status.value,
+            detail=summary,
+            agpkg_home=agpkg_home,
+        )
     return summary
 
 
@@ -1166,74 +1353,129 @@ def apply_run_patch(
     recorded_target = ""
     diff_path = run_dir / "diff.patch"
 
-    if flow_report_path.is_symlink():
-        raise RunStateError(f"Refusing symlinked flow report: {flow_report_path}")
-    if state_path.is_symlink():
-        raise RunStateError(f"Refusing symlinked run state: {state_path}")
+    with _run_state_lock(validated_id, agpkg_home):
+        if flow_report_path.is_symlink():
+            raise RunStateError(f"Refusing symlinked flow report: {flow_report_path}")
+        if state_path.is_symlink():
+            raise RunStateError(f"Refusing symlinked run state: {state_path}")
 
-    if flow_report_path.is_file():
-        run_kind = "flow"
-        try:
-            flow_report = json.loads(flow_report_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RunStateError(f"Failed to read flow report {flow_report_path}: {exc}") from exc
-        if not isinstance(flow_report, dict):
-            raise RunStateError(f"Invalid flow report structure in {flow_report_path}")
-        if not bool(flow_report.get("ok")):
-            halt = flow_report.get("halt_reason") or "flow did not pass verification"
-            raise RunStateError(
-                f"Refusing to apply patch from failed flow run {validated_id!r}: {halt}"
-            )
-        rec_flow_id = str(flow_report.get("flow_run_id") or flow_report.get("run_id") or "").strip()
-        if rec_flow_id and rec_flow_id != validated_id:
-            raise RunStateError(
-                f"Flow report run_id mismatch: expected {validated_id!r}, got {rec_flow_id!r}"
-            )
-        recorded_target = str(flow_report.get("target_root") or "")
-        if isinstance(flow_report.get("diff_path"), str) and flow_report["diff_path"].strip():
-            diff_path = Path(flow_report["diff_path"])
-    elif state_path.is_file():
-        run_kind = "run"
-        state = load_run_state(validated_id, agpkg_home=agpkg_home)
-        recorded_target = state.target_repo
-        report_path = (
-            Path(state.report_path) if state.report_path else (run_dir / "report.json")
-        )
-        resolved_report = validate_run_artifact_path(
-            report_path, run_dir, label="verify report"
-        )
-        if not resolved_report.is_file():
-            raise RunStateError(
-                f"Run {validated_id!r} has not been verified (missing report.json). "
-                f"Run `agpkg verify {validated_id}` first."
-            )
-        try:
-            report_data = json.loads(resolved_report.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RunStateError(f"Failed to read verify report {resolved_report}: {exc}") from exc
-        if not isinstance(report_data, dict):
-            raise RunStateError(f"Invalid verify report in {report_path}")
-        status = str(report_data.get("status") or "")
-        rec_run_id = str(report_data.get("run_id") or "").strip()
-        if rec_run_id and rec_run_id != validated_id:
-            raise RunStateError(
-                f"Verify report run_id mismatch: expected {validated_id!r}, got {rec_run_id!r}"
-            )
-        if not bool(report_data.get("ok")) or status != "PASS":
-            raise RunStateError(
-                f"Refusing to apply patch from run {validated_id!r} with verify status "
-                f"{status or 'UNKNOWN'!r} (must be PASS)."
-            )
-        if isinstance(report_data.get("diff_path"), str) and report_data["diff_path"].strip():
-            diff_path = Path(report_data["diff_path"])
-    else:
-        raise RunStateError(
-            f"Run {validated_id!r} has neither flow_report.json nor state.json in {run_dir}"
-        )
+        disk_state: RunState | None = None
+        if state_path.is_file():
+            disk_state = load_run_state(validated_id, agpkg_home=agpkg_home)
+            if disk_state.status == RunStatus.CANCELLED:
+                raise RunStateError(
+                    f"Refusing to apply patch from cancelled run {validated_id!r}"
+                )
+        if (rdir_cancel := (run_dir / ".cancelled")).exists() or rdir_cancel.is_symlink():
+            raise RunStateError(f"Refusing to apply patch from cancelled run {validated_id!r}")
 
-    resolved_diff = validate_run_artifact_path(diff_path, run_dir, label="diff.patch")
-    if not resolved_diff.is_file():
-        raise RunStateError(f"Patch file not found for run {validated_id!r}: {resolved_diff}")
+        if flow_report_path.is_file():
+            run_kind = "flow"
+            try:
+                flow_report = json.loads(flow_report_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RunStateError(
+                    f"Failed to read flow report {flow_report_path}: {exc}"
+                ) from exc
+            if not isinstance(flow_report, dict):
+                raise RunStateError(f"Invalid flow report structure in {flow_report_path}")
+            if str(flow_report.get("status") or "").strip().upper() == RunStatus.CANCELLED.value:
+                raise RunStateError(
+                    f"Refusing to apply patch from cancelled flow run {validated_id!r}"
+                )
+            if not bool(flow_report.get("ok")):
+                halt = flow_report.get("halt_reason") or "flow did not pass verification"
+                raise RunStateError(
+                    f"Refusing to apply patch from failed flow run {validated_id!r}: {halt}"
+                )
+            rec_flow_id = str(
+                flow_report.get("flow_run_id") or flow_report.get("run_id") or ""
+            ).strip()
+            if rec_flow_id and rec_flow_id != validated_id:
+                raise RunStateError(
+                    f"Flow report run_id mismatch: expected {validated_id!r}, got {rec_flow_id!r}"
+                )
+            flow_target_root = str(flow_report.get("target_root") or "").strip()
+            flow_target_repo = str(flow_report.get("target_repo") or "").strip()
+            if (
+                flow_target_root
+                and flow_target_repo
+                and Path(flow_target_root).expanduser().resolve(strict=False)
+                != Path(flow_target_repo).expanduser().resolve(strict=False)
+            ):
+                raise RunStateError(
+                    f"Conflicting target_root vs target_repo in flow report for {validated_id!r}"
+                )
+            if disk_state is not None and disk_state.target_repo.strip():
+                state_repo_resolved = Path(disk_state.target_repo).expanduser().resolve(
+                    strict=False
+                )
+                meta_target_root = str(disk_state.metadata.get("target_root") or "").strip()
+                if (
+                    meta_target_root
+                    and Path(meta_target_root).expanduser().resolve(strict=False)
+                    != state_repo_resolved
+                ):
+                    raise RunStateError(
+                        f"Conflicting target metadata inside state.json for {validated_id!r}"
+                    )
+                if not flow_target_root:
+                    raise RunStateError(
+                        f"Flow report missing authoritative target_root for {validated_id!r}"
+                    )
+                if state_repo_resolved != Path(flow_target_root).expanduser().resolve(strict=False):
+                    raise RunStateError(
+                        f"Conflicting target metadata between state.json and flow_report.json "
+                        f"for {validated_id!r}"
+                    )
+            recorded_target = flow_target_root
+            if isinstance(flow_report.get("diff_path"), str) and flow_report["diff_path"].strip():
+                diff_path = Path(flow_report["diff_path"])
+        elif disk_state is not None:
+            run_kind = "run"
+            state = disk_state
+            recorded_target = state.target_repo
+            report_path = (
+                Path(state.report_path) if state.report_path else (run_dir / "report.json")
+            )
+            resolved_report = validate_run_artifact_path(
+                report_path, run_dir, label="verify report"
+            )
+            if not resolved_report.is_file():
+                raise RunStateError(
+                    f"Run {validated_id!r} has not been verified (missing report.json). "
+                    f"Run `agpkg verify {validated_id}` first."
+                )
+            try:
+                report_data = json.loads(resolved_report.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RunStateError(
+                    f"Failed to read verify report {resolved_report}: {exc}"
+                ) from exc
+            if not isinstance(report_data, dict):
+                raise RunStateError(f"Invalid verify report in {report_path}")
+            status = str(report_data.get("status") or "")
+            rec_run_id = str(report_data.get("run_id") or "").strip()
+            if rec_run_id and rec_run_id != validated_id:
+                raise RunStateError(
+                    f"Verify report run_id mismatch: expected {validated_id!r}, got {rec_run_id!r}"
+                )
+            if not bool(report_data.get("ok")) or status != "PASS":
+                raise RunStateError(
+                    f"Refusing to apply patch from run {validated_id!r} with verify status "
+                    f"{status or 'UNKNOWN'!r} (must be PASS)."
+                )
+            if isinstance(report_data.get("diff_path"), str) and report_data["diff_path"].strip():
+                diff_path = Path(report_data["diff_path"])
+        else:
+            raise RunStateError(
+                f"Run {validated_id!r} has neither flow_report.json nor state.json in {run_dir}"
+            )
+
+        resolved_diff = validate_run_artifact_path(diff_path, run_dir, label="diff.patch")
+        if not resolved_diff.is_file():
+            raise RunStateError(f"Patch file not found for run {validated_id!r}: {resolved_diff}")
+        patch_bytes = resolved_diff.read_bytes()
 
     if target is None and not recorded_target.strip():
         raise RunStateError(
@@ -1252,7 +1494,6 @@ def apply_run_patch(
     if inside.returncode != 0 or inside.stdout.strip().lower() != "true":
         raise RunStateError(f"Target path is not a git working tree: {target_repo}")
 
-    patch_bytes = resolved_diff.read_bytes()
     if not patch_bytes.strip():
         return sanitize_json_value(
             {
@@ -1387,11 +1628,21 @@ def apply_run_patch(
                 f"Failed to create branch {branch_clean!r} in {target_repo}: {detail}"
             )
 
-    apply_proc = run_git(
-        ["apply", "--binary", "--", str(resolved_diff)],
-        cwd=target_repo,
-        env=git_env,
-    )
+    try:
+        apply_proc = run_git(
+            ["apply", "--binary", "--", str(resolved_diff)],
+            cwd=target_repo,
+            env=git_env,
+        )
+    except BaseException:
+        if branch_clean is not None:
+            with contextlib.suppress(Exception):
+                if prev_branch:
+                    run_git(["checkout", prev_branch], cwd=target_repo, env=git_env)
+                elif prev_head:
+                    run_git(["checkout", "--detach", prev_head], cwd=target_repo, env=git_env)
+                run_git(["branch", "-D", branch_clean], cwd=target_repo, env=git_env)
+        raise
     if apply_proc.returncode != 0:
         if branch_clean is not None:
             if prev_branch:
@@ -1465,10 +1716,21 @@ def _record_verify_failure(
         "detail": detail,
     }
     report_path = run_dir / "report.json"
-    write_redacted_json(report_path, payload)
-    state.status = RunStatus.FAILED
-    state.report_path = str(report_path)
-    save_run_state(state, agpkg_home=agpkg_home)
+    with _run_state_lock(state.run_id, agpkg_home):
+        latest = load_run_state(state.run_id, agpkg_home=agpkg_home)
+        cancelled_on_disk = (
+            latest.status == RunStatus.CANCELLED
+            or state.status == RunStatus.CANCELLED
+            or (run_dir / ".cancelled").exists()
+        )
+        if cancelled_on_disk:
+            payload["status"] = RunStatus.CANCELLED.value
+            latest.status = RunStatus.CANCELLED
+        else:
+            latest.status = RunStatus.FAILED
+        write_redacted_json(report_path, payload)
+        latest.report_path = str(report_path)
+        _save_run_state_locked(latest, agpkg_home=agpkg_home, preserve_terminal=True)
     append_audit_log(
         state,
         {
@@ -1496,7 +1758,9 @@ def dispatch_freeze_run(
 ) -> dict[str, Any]:
     """Route freeze checkpoint uniformly across CLI (`prepare --freeze`/`freeze`) & orchestrator."""
     validated_id = validate_run_id(run_id)
-    run_state = state if state is not None else load_run_state(validated_id, agpkg_home=agpkg_home)
+    run_state = _load_and_guard_non_terminal_run(
+        validated_id, action="freeze", state=state, agpkg_home=agpkg_home
+    )
     ws_resolved = Path(run_state.workspace_dir).expanduser().resolve()
     protect_list = _dedup_preserve(list(protect))
     hide_list = _dedup_preserve(list(hide))
@@ -1599,11 +1863,9 @@ def dispatch_verify_run(
 ) -> dict[str, Any]:
     """Route verification uniformly across CLI (`verify`) and orchestrator."""
     validated_id = validate_run_id(run_id)
-    run_state = (
-        state if state is not None else load_run_state(validated_id, agpkg_home=agpkg_home)
+    run_state = _load_and_guard_non_terminal_run(
+        validated_id, action="verify", state=state, agpkg_home=agpkg_home
     )
-    if run_state.status == RunStatus.CLEANED:
-        raise RunStateError(f"Cannot verify cleaned run {validated_id!r}")
 
     loaded_recipe = recipe
     if loaded_recipe is None and run_state.recipe_path:
@@ -1694,7 +1956,14 @@ def maybe_provision_run_assets(
     )
     state.metadata["provisioned_assets"] = assets
     if persist:
-        save_run_state(state, agpkg_home=agpkg_home)
+        committed = commit_run_state(
+            state.run_id,
+            lambda s: s.metadata.__setitem__("provisioned_assets", assets),
+            agpkg_home=agpkg_home,
+            reject_terminal=True,
+            action="provision assets for",
+        )
+        state.metadata["provisioned_assets"] = committed.metadata["provisioned_assets"]
     return assets
 
 

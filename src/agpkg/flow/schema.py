@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
-from pathlib import Path
+from functools import cache
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -15,13 +17,14 @@ from agpkg.schema import NAME_RE, HarnessName
 FLOW_SCHEMA_VERSION = 1
 
 PrimitiveKind = Literal["agent", "workflow", "tool"]
-ToolKind = Literal["gate", "loop", "hook"]
+ToolKind = Literal["gate", "loop", "hook", "parallel"]
 GateOp = Literal["freeze", "verify", "checkpoint", "rollback"]
 HookTrigger = Literal["after_step", "after_loop_iter", "before_promote", "on_diff_changed"]
 ConditionCombinator = Literal["and", "or", "single"]
+ParallelMergeStrategy = Literal["disjoint-patch", "readonly-only"]
 
 VALID_PRIMITIVES: frozenset[str] = frozenset({"agent", "workflow", "tool"})
-VALID_TOOL_KINDS: frozenset[str] = frozenset({"gate", "loop", "hook"})
+VALID_TOOL_KINDS: frozenset[str] = frozenset({"gate", "loop", "hook", "parallel"})
 VALID_GATE_OPS: frozenset[str] = frozenset({"freeze", "verify", "checkpoint", "rollback"})
 VALID_HOOK_TRIGGERS: frozenset[str] = frozenset(
     {"after_step", "after_loop_iter", "before_promote", "on_diff_changed"}
@@ -50,6 +53,8 @@ KNOWN_PROVENANCE_KINDS: frozenset[str] = frozenset(
 
 _BRACKET_REF_RE = re.compile(r"^\[([^\]]*)\](.*)$")
 _GATE_CALL_RE = re.compile(r"^([a-z0-9_-]+)(?:\((.*)\))?$")
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_GLOB_CHARS_RE = re.compile(r"[*?\[\]]")
 
 _DET_METRIC_RE = re.compile(
     r"^(diff_lines|files_changed|every_n_iters|iter|iterations|exit_code|"
@@ -76,6 +81,306 @@ def _validate_name_segment(value: str, label: str) -> str:
     if not NAME_RE.match(value):
         raise ValueError(f"Invalid {label} {value!r}: must match {NAME_RE.pattern}")
     return value
+
+
+def _validate_optional_harness(value: str | None, label: str = "harness") -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+    return _validate_name_segment(cleaned, label)
+
+
+def _validate_harness_list(values: list[str], label: str = "fallback_harnesses") -> list[str]:
+    seen: list[str] = []
+    for raw in values:
+        item = _validate_name_segment(raw.strip().lower(), label)
+        if item not in seen:
+            seen.append(item)
+    return seen
+
+
+def _validate_optional_profile(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if not _PROFILE_NAME_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid model_profile {value!r}: must match {_PROFILE_NAME_RE.pattern}"
+        )
+    return cleaned
+
+
+def _validate_write_scope(scope: str) -> str:
+    if not scope or not scope.strip():
+        raise ValueError("write_scopes entries must not be empty")
+    if "\x00" in scope or "\n" in scope or "\r" in scope:
+        raise ValueError(f"Invalid control character in write_scope {scope!r}")
+    cleaned = scope
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned.startswith("/") or ".." in [p for p in cleaned.split("/") if p]:
+        raise ValueError(
+            f"Unsafe write_scope {scope!r}: must be a relative path/glob without '..'"
+        )
+    return cleaned.rstrip("/") or "."
+
+
+def _validate_write_scopes(values: list[str]) -> list[str]:
+    seen: list[str] = []
+    for raw in values:
+        norm = _validate_write_scope(raw)
+        if norm not in seen:
+            seen.append(norm)
+    return seen
+
+
+def _normalize_repo_rel_path(rel_path: str) -> tuple[str, tuple[str, ...]] | None:
+    """Normalize a repo-relative POSIX path without stripping leading dots or whitespace."""
+    if (
+        not rel_path
+        or rel_path.startswith("/")
+        or "\x00" in rel_path
+        or "\n" in rel_path
+        or "\r" in rel_path
+    ):
+        return None
+    cleaned = rel_path
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned.startswith("/"):
+        return None
+    parts = PurePosixPath(cleaned).parts
+    if not parts or ".." in parts:
+        return None
+    norm = "/".join(parts)
+    return norm, parts
+
+
+def _match_scope_parts(path_parts: tuple[str, ...], scope_parts: tuple[str, ...]) -> bool:
+    """Anchored component-level glob matcher supporting '**' (0 or more path segments)."""
+
+    @cache
+    def _dp(pi: int, si: int) -> bool:
+        if si == len(scope_parts):
+            return pi == len(path_parts)
+        sp = scope_parts[si]
+        if sp == "**":
+            if _dp(pi, si + 1):
+                return True
+            return pi < len(path_parts) and _dp(pi + 1, si)
+        if pi == len(path_parts):
+            return False
+        return fnmatch.fnmatchcase(path_parts[pi], sp) and _dp(pi + 1, si + 1)
+
+    return _dp(0, 0)
+
+
+def _expand_scope_variants(norm_scope: str) -> list[tuple[str, ...]]:
+    """Expand a validated scope into anchored component tuple variants."""
+    parts = PurePosixPath(norm_scope).parts
+    if not _GLOB_CHARS_RE.search(norm_scope):
+        return [parts, (*parts, "**")]
+    return [parts]
+
+
+_MAX_CODEPOINT = 0x10FFFF
+
+
+def _merge_char_intervals(intervals: list[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    if not intervals:
+        return ()
+    ordered = sorted(intervals)
+    merged: list[tuple[int, int]] = [ordered[0]]
+    for lo, hi in ordered[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1:
+            merged[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged.append((lo, hi))
+    return tuple(merged)
+
+
+def _complement_char_intervals(
+    intervals: tuple[tuple[int, int], ...],
+) -> tuple[tuple[int, int], ...]:
+    if not intervals:
+        return ((0, _MAX_CODEPOINT),)
+    comp: list[tuple[int, int]] = []
+    cursor = 0
+    for lo, hi in intervals:
+        if cursor < lo:
+            comp.append((cursor, lo - 1))
+        cursor = max(cursor, hi + 1)
+    if cursor <= _MAX_CODEPOINT:
+        comp.append((cursor, _MAX_CODEPOINT))
+    return tuple(comp)
+
+
+def _char_intervals_intersect(
+    a: tuple[tuple[int, int], ...],
+    b: tuple[tuple[int, int], ...],
+) -> bool:
+    ia = 0
+    ib = 0
+    while ia < len(a) and ib < len(b):
+        alo, ahi = a[ia]
+        blo, bhi = b[ib]
+        if max(alo, blo) <= min(ahi, bhi):
+            return True
+        if ahi < bhi:
+            ia += 1
+        else:
+            ib += 1
+    return False
+
+
+def _tokenize_fnmatch_segment(
+    pat: str,
+) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    """Compile a single-segment fnmatch pattern into STAR and CHAR interval tokens."""
+    tokens: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        ch = pat[i]
+        if ch == "*":
+            if not tokens or tokens[-1][0] != "STAR":
+                tokens.append(("STAR", ()))
+            i += 1
+            continue
+        if ch == "?":
+            tokens.append(("CHAR", ((0, _MAX_CODEPOINT),)))
+            i += 1
+            continue
+        if ch == "[":
+            j = i + 1
+            negated = False
+            if j < n and pat[j] == "!":
+                negated = True
+                j += 1
+            items_start = j
+            if j < n and pat[j] == "]":
+                j += 1
+            close_idx = pat.find("]", j)
+            if close_idx != -1:
+                inner = pat[items_start:close_idx]
+                raw_ivs: list[tuple[int, int]] = []
+                idx_c = 0
+                m = len(inner)
+                while idx_c < m:
+                    if idx_c + 2 < m and inner[idx_c + 1] == "-":
+                        lo = ord(inner[idx_c])
+                        hi = ord(inner[idx_c + 2])
+                        if lo <= hi:
+                            raw_ivs.append((lo, hi))
+                        idx_c += 3
+                    else:
+                        code = ord(inner[idx_c])
+                        raw_ivs.append((code, code))
+                        idx_c += 1
+                merged = _merge_char_intervals(raw_ivs)
+                ivs = _complement_char_intervals(merged) if negated else merged
+                tokens.append(("CHAR", ivs))
+                i = close_idx + 1
+                continue
+        code = ord(ch)
+        tokens.append(("CHAR", ((code, code),)))
+        i += 1
+    return tokens
+
+
+def _single_segment_glob_intersects(g1: str, g2: str) -> bool:
+    """Return True if two single-path-segment fnmatch patterns can match a common name."""
+    has_glob_1 = bool(_GLOB_CHARS_RE.search(g1))
+    has_glob_2 = bool(_GLOB_CHARS_RE.search(g2))
+    if not has_glob_1 and not has_glob_2:
+        return g1 == g2
+    if not has_glob_1:
+        return fnmatch.fnmatchcase(g1, g2)
+    if not has_glob_2:
+        return fnmatch.fnmatchcase(g2, g1)
+
+    t1 = _tokenize_fnmatch_segment(g1)
+    t2 = _tokenize_fnmatch_segment(g2)
+
+    @cache
+    def _dp(i1: int, i2: int) -> bool:
+        if i1 == len(t1) and i2 == len(t2):
+            return True
+        if i1 < len(t1) and t1[i1][0] == "STAR":
+            if _dp(i1 + 1, i2):
+                return True
+            return i2 < len(t2) and (t2[i2][0] == "STAR" or bool(t2[i2][1])) and _dp(i1, i2 + 1)
+        if i2 < len(t2) and t2[i2][0] == "STAR":
+            if _dp(i1, i2 + 1):
+                return True
+            return i1 < len(t1) and (t1[i1][0] == "STAR" or bool(t1[i1][1])) and _dp(i1 + 1, i2)
+        if i1 == len(t1) or i2 == len(t2):
+            return False
+        return _char_intervals_intersect(t1[i1][1], t2[i2][1]) and _dp(i1 + 1, i2 + 1)
+
+    return _dp(0, 0)
+
+
+def _scope_parts_intersect(pa: tuple[str, ...], pb: tuple[str, ...]) -> bool:
+    """Return True if two component-level scope patterns can match a common repo path."""
+
+    @cache
+    def _dp(ia: int, ib: int) -> bool:
+        if ia == len(pa) and ib == len(pb):
+            return True
+        if ia < len(pa) and pa[ia] == "**":
+            if _dp(ia + 1, ib):
+                return True
+            return ib < len(pb) and _dp(ia, ib + 1)
+        if ib < len(pb) and pb[ib] == "**":
+            if _dp(ia, ib + 1):
+                return True
+            return ia < len(pa) and _dp(ia + 1, ib)
+        if ia == len(pa) or ib == len(pb):
+            return False
+        return _single_segment_glob_intersects(pa[ia], pb[ib]) and _dp(ia + 1, ib + 1)
+
+    return _dp(0, 0)
+
+
+def path_matches_scope(rel_path: str, scope: str) -> bool:
+    """Return True if repo-relative file path falls under anchored scope prefix or glob."""
+    parsed = _normalize_repo_rel_path(rel_path)
+    if parsed is None:
+        return False
+    _, path_parts = parsed
+    norm_scope = _validate_write_scope(scope)
+    if norm_scope in (".", "*", "**"):
+        return True
+    return any(
+        _match_scope_parts(path_parts, variant) for variant in _expand_scope_variants(norm_scope)
+    )
+
+
+def _single_scope_overlaps(a: str, b: str) -> bool:
+    norm_a = _validate_write_scope(a)
+    norm_b = _validate_write_scope(b)
+    if norm_a == norm_b or norm_a in (".", "*", "**") or norm_b in (".", "*", "**"):
+        return True
+    variants_a = _expand_scope_variants(norm_a)
+    variants_b = _expand_scope_variants(norm_b)
+    return any(_scope_parts_intersect(va, vb) for va in variants_a for vb in variants_b)
+
+
+def scopes_overlap(scopes_a: str | list[str], scopes_b: str | list[str]) -> bool:
+    """Static pairwise overlap check between two branches' write_scopes declarations."""
+    list_a = [scopes_a] if isinstance(scopes_a, str) else scopes_a
+    list_b = [scopes_b] if isinstance(scopes_b, str) else scopes_b
+    return any(
+        _single_scope_overlaps(sa, sb)
+        for sa in list_a
+        for sb in list_b
+    )
 
 
 def _validate_gate_arg(arg: str, gate_op: str) -> str:
@@ -733,12 +1038,36 @@ class AgentStep(BaseModel):
     kind: Literal["agent"] = "agent"
     id: str
     ref: FlowRef
+    harness: str | None = None
+    model_profile: str | None = None
+    fallback_harnesses: list[str] = Field(default_factory=list)
+    write_scopes: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("harness")
+    @classmethod
+    def _validate_harness(cls, v: str | None) -> str | None:
+        return _validate_optional_harness(v, "step harness")
+
+    @field_validator("model_profile")
+    @classmethod
+    def _validate_profile(cls, v: str | None) -> str | None:
+        return _validate_optional_profile(v)
+
+    @field_validator("fallback_harnesses")
+    @classmethod
+    def _validate_fallbacks(cls, v: list[str]) -> list[str]:
+        return _validate_harness_list(v, "fallback harness")
+
+    @field_validator("write_scopes")
+    @classmethod
+    def _validate_scopes(cls, v: list[str]) -> list[str]:
+        return _validate_write_scopes(v)
 
     @model_validator(mode="after")
     def _validate_ref_primitive(self) -> AgentStep:
@@ -755,12 +1084,36 @@ class WorkflowStep(BaseModel):
     kind: Literal["workflow"] = "workflow"
     id: str
     ref: FlowRef
+    harness: str | None = None
+    model_profile: str | None = None
+    fallback_harnesses: list[str] = Field(default_factory=list)
+    write_scopes: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("harness")
+    @classmethod
+    def _validate_harness(cls, v: str | None) -> str | None:
+        return _validate_optional_harness(v, "step harness")
+
+    @field_validator("model_profile")
+    @classmethod
+    def _validate_profile(cls, v: str | None) -> str | None:
+        return _validate_optional_profile(v)
+
+    @field_validator("fallback_harnesses")
+    @classmethod
+    def _validate_fallbacks(cls, v: list[str]) -> list[str]:
+        return _validate_harness_list(v, "fallback harness")
+
+    @field_validator("write_scopes")
+    @classmethod
+    def _validate_scopes(cls, v: list[str]) -> list[str]:
+        return _validate_write_scopes(v)
 
     @model_validator(mode="after")
     def _validate_ref_primitive(self) -> WorkflowStep:
@@ -829,12 +1182,32 @@ class LoopStep(BaseModel):
         return _validate_name_segment(v, "step id")
 
 
+class ParallelStep(BaseModel):
+    """Concurrent multi-branch step executed across isolated sub-worktrees."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["parallel"] = "parallel"
+    id: str
+    max_concurrency: int = Field(default=4, ge=1, le=16)
+    fail_fast: bool = False
+    merge_strategy: ParallelMergeStrategy = "disjoint-patch"
+    steps: list[FlowStep] = Field(min_length=1)
+    when: ConditionSpec | None = None
+
+    @field_validator("id")
+    @classmethod
+    def _validate_id(cls, v: str) -> str:
+        return _validate_name_segment(v, "step id")
+
+
 FlowStep = Annotated[
-    AgentStep | WorkflowStep | GateStep | ChainStep | LoopStep,
+    AgentStep | WorkflowStep | GateStep | ChainStep | LoopStep | ParallelStep,
     Field(discriminator="kind"),
 ]
 
 LoopStep.model_rebuild()
+ParallelStep.model_rebuild()
 
 
 class HookSpec(BaseModel):
@@ -857,7 +1230,7 @@ def _walk_steps(steps: list[FlowStep]) -> list[FlowStep]:
     out: list[FlowStep] = []
     for step in steps:
         out.append(step)
-        if isinstance(step, LoopStep):
+        if isinstance(step, (LoopStep, ParallelStep)):
             out.extend(_walk_steps(step.steps))
     return out
 
@@ -869,9 +1242,32 @@ def _collect_step_refs(steps: list[FlowStep]) -> list[FlowRef]:
             refs.append(step.ref)
         elif isinstance(step, ChainStep):
             refs.extend(step.refs)
-        elif isinstance(step, LoopStep):
+        elif isinstance(step, (LoopStep, ParallelStep)):
             refs.extend(_collect_step_refs(step.steps))
     return refs
+
+
+def collect_branch_write_scopes(branch: FlowStep) -> list[str]:
+    """Return recursive write_scopes for a ParallelStep branch, enforcing non-mixed loops."""
+    if isinstance(branch, (AgentStep, WorkflowStep)):
+        return list(branch.write_scopes)
+    if isinstance(branch, LoopStep):
+        descendants = _walk_steps(branch.steps)
+        mutable = [d for d in descendants if isinstance(d, (AgentStep, WorkflowStep))]
+        scoped = [d for d in mutable if d.write_scopes]
+        unscoped = [d for d in mutable if not d.write_scopes]
+        if scoped and unscoped:
+            raise ValueError(
+                f"Loop branch {branch.id!r} inside parallel step cannot mix scoped step "
+                f"{scoped[0].id!r} and unscoped step {unscoped[0].id!r}"
+            )
+        combined: list[str] = []
+        for item in scoped:
+            for sc in item.write_scopes:
+                if sc not in combined:
+                    combined.append(sc)
+        return combined
+    return []
 
 
 class FlowDocument(BaseModel):
@@ -909,8 +1305,9 @@ class FlowDocument(BaseModel):
     def _dedupe_harnesses(cls, v: list[HarnessName]) -> list[HarnessName]:
         seen: list[HarnessName] = []
         for item in v:
-            if item not in seen:
-                seen.append(item)
+            clean = _validate_name_segment(item.strip().lower(), "flow harness")
+            if clean not in seen:
+                seen.append(clean)
         if not seen:
             raise ValueError("FlowDocument.harnesses must declare at least one harness")
         return seen
@@ -927,11 +1324,35 @@ class FlowDocument(BaseModel):
                     "expected 4-part '<kind>::<source>::<name>::<branch>'"
                 )
 
+        all_flow_steps = _walk_steps(self.steps)
         seen_steps: set[str] = set()
-        for step in _walk_steps(self.steps):
+        for step in all_flow_steps:
             if step.id in seen_steps:
                 raise ValueError(f"Duplicate step id {step.id!r}")
             seen_steps.add(step.id)
+
+        for step in all_flow_steps:
+            if not isinstance(step, ParallelStep):
+                continue
+            for nested_child in _walk_steps(step.steps):
+                if isinstance(nested_child, ParallelStep):
+                    raise ValueError(
+                        f"Nested parallel step {nested_child.id!r} inside parallel step "
+                        f"{step.id!r} is unsupported"
+                    )
+            scoped_branches = [
+                (child.id, branch_scopes)
+                for child in step.steps
+                if (branch_scopes := collect_branch_write_scopes(child))
+            ]
+            for i, (left_id, left_scopes) in enumerate(scoped_branches):
+                for right_id, right_scopes in scoped_branches[i + 1 :]:
+                    if scopes_overlap(left_scopes, right_scopes):
+                        raise ValueError(
+                            f"Overlapping write_scopes in parallel step {step.id!r}: "
+                            f"{left_id!r} ({left_scopes}) and "
+                            f"{right_id!r} ({right_scopes})"
+                        )
 
         seen_hooks: set[str] = set()
         for hook in self.hooks:

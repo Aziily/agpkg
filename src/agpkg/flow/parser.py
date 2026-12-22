@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from agpkg.flow.schema import (
     HookSpec,
     HookTrigger,
     LoopStep,
+    ParallelStep,
     WorkflowStep,
     parse_condition,
     parse_flow_ref,
@@ -52,6 +54,30 @@ _LOOP_TUPLE_HEAD_RE = re.compile(
     re.IGNORECASE,
 )
 _LOOP_TUPLE_KEYWORDS = frozenset({"[tool] loop", "[tool] while"})
+_PARALLEL_TOKEN_PAT = r"\[tool\]\s+parallel"
+_PARALLEL_HEAD_RE = re.compile(
+    rf"^(?:`{_PARALLEL_TOKEN_PAT}`|{_PARALLEL_TOKEN_PAT})(?:\s*\(|\s*:|\s*$)",
+    re.IGNORECASE,
+)
+_STEP_ATTR_KEYS = frozenset(
+    {
+        "when",
+        "harness",
+        "profile",
+        "model_profile",
+        "fallback",
+        "fallback_harnesses",
+        "scope",
+        "scopes",
+        "write_scopes",
+    }
+)
+_PARALLEL_ATTR_KEYS = frozenset(
+    {"when", "concurrency", "max_concurrency", "fail_fast", "merge", "merge_strategy"}
+)
+_LOOP_ATTR_KEYS = frozenset({"max", "max_iters", "until", "when"})
+_HOOK_ATTR_KEYS = frozenset({"on", "when"})
+_KV_KEY_START_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*(?::|=(?!=))")
 
 
 def _format_code_span(text: str) -> str:
@@ -127,10 +153,26 @@ def _find_matching_paren(text: str, open_idx: int) -> int:
     raise RecipeValidationError(f"Unclosed '(' in {text!r}")
 
 
+def _read_double_quoted(text: str, start: int) -> int:
+    """Return index immediately after closing double quote, respecting backslash escapes."""
+    i = start + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == '"':
+            return i + 1
+        i += 1
+    raise RecipeValidationError(f"Unclosed double-quoted literal in {text!r}")
+
+
 def _split_top_level(text: str, delimiter: str) -> list[str]:
-    """Split text on delimiter outside backtick spans and parentheses."""
+    """Split text on delimiter outside backticks, double quotes, parens, and square brackets."""
     parts: list[str] = []
-    depth = 0
+    paren_depth = 0
+    bracket_depth = 0
     i = 0
     start = 0
     n = len(text)
@@ -140,15 +182,26 @@ def _split_top_level(text: str, delimiter: str) -> list[str]:
         if ch == "`":
             _, i = _read_code_span(text, i)
             continue
+        if ch == '"':
+            i = _read_double_quoted(text, i)
+            continue
         if ch == "(":
-            depth += 1
+            paren_depth += 1
             i += 1
             continue
         if ch == ")":
-            depth = max(0, depth - 1)
+            paren_depth = max(0, paren_depth - 1)
             i += 1
             continue
-        if depth == 0 and text[i : i + dlen] == delimiter:
+        if ch == "[":
+            bracket_depth += 1
+            i += 1
+            continue
+        if ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            i += 1
+            continue
+        if paren_depth == 0 and bracket_depth == 0 and text[i : i + dlen] == delimiter:
             parts.append(text[start:i])
             i += dlen
             start = i
@@ -282,6 +335,199 @@ def _extract_kv(segment: str) -> tuple[str, str]:
     return key, val
 
 
+def _has_unbalanced_brackets(text: str) -> bool:
+    depth = 0
+    for ch in text:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            if depth == 0:
+                return True
+            depth -= 1
+    return depth != 0
+
+
+def _format_scope_token(scope: str) -> str:
+    """Format a write_scopes item, JSON-quoting when whitespace/commas/escapes would split."""
+    if (
+        not scope
+        or scope != scope.strip()
+        or "," in scope
+        or '"' in scope
+        or "\\" in scope
+        or "`" in scope
+        or _has_unbalanced_brackets(scope)
+    ):
+        return json.dumps(scope, ensure_ascii=False)
+    return scope
+
+
+def _parse_attr_list(raw_val: str) -> list[str]:
+    cleaned = raw_val.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned:
+        return []
+    out: list[str] = []
+    for part in _split_top_level(cleaned, ","):
+        token = part.strip()
+        if not token:
+            continue
+        if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
+            try:
+                decoded = json.loads(token)
+            except json.JSONDecodeError as exc:
+                raise RecipeValidationError(
+                    f"Invalid quoted attribute item {token!r}: {exc}"
+                ) from exc
+            if not isinstance(decoded, str):
+                raise RecipeValidationError(f"Expected string item in list, got {token!r}")
+            out.append(decoded)
+        else:
+            out.append(_unwrap_code_span(token))
+    return out
+
+
+def _starts_with_known_kv_key(segment: str, allowed_keys: frozenset[str]) -> str | None:
+    cleaned = segment.strip()
+    check = (
+        _unwrap_code_span(cleaned)
+        if cleaned.startswith("`") and cleaned.endswith("`")
+        else cleaned
+    )
+    m = _KV_KEY_START_RE.match(check)
+    if m and m.group(1).lower() in allowed_keys:
+        return m.group(1).lower()
+    return None
+
+
+def _split_kv_params(
+    inner: str,
+    allowed_keys: frozenset[str],
+    *,
+    allow_leading_positional: bool = False,
+) -> list[str]:
+    """Split comma-separated params while preserving commas inside unquoted when/until NL."""
+    raw_segments = [s.strip() for s in _split_top_level(inner, ",") if s.strip()]
+    out: list[str] = []
+    cur_key: str | None = None
+    for idx, seg in enumerate(raw_segments):
+        if idx == 0 and allow_leading_positional:
+            unwrapped = _unwrap_code_span(seg).lower()
+            if unwrapped in _LOOP_TUPLE_KEYWORDS:
+                out.append(seg)
+                cur_key = None
+                continue
+        cand_key = _starts_with_known_kv_key(seg, allowed_keys)
+        if cur_key in ("when", "until") and cand_key is None and out:
+            out[-1] = f"{out[-1]}, {seg}"
+            continue
+        out.append(seg)
+        cur_key = cand_key
+    return out
+
+
+def _first_paren_span(text: str) -> tuple[int, int] | None:
+    """Return (open_idx, close_idx) of the first '(' outside backticks, or None."""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "`":
+            _, i = _read_code_span(text, i)
+            continue
+        if ch == "(":
+            return i, _find_matching_paren(text, i)
+        i += 1
+    return None
+
+
+def _extract_step_attrs(text: str) -> tuple[str, dict[str, Any]]:
+    """Extract trailing `(harness: ..., profile: ..., fallback: [...], scope: [...], when: ...)`."""
+    cleaned = text.strip()
+    attrs: dict[str, Any] = {}
+    step_canonical_map = {
+        "when": "when",
+        "harness": "harness",
+        "profile": "model_profile",
+        "model_profile": "model_profile",
+        "fallback": "fallback_harnesses",
+        "fallback_harnesses": "fallback_harnesses",
+        "scope": "write_scopes",
+        "scopes": "write_scopes",
+        "write_scopes": "write_scopes",
+    }
+
+    while cleaned.endswith(")"):
+        i = 0
+        n = len(cleaned)
+        candidate_open: int | None = None
+        while i < n:
+            ch = cleaned[i]
+            if ch == "`":
+                _, i = _read_code_span(cleaned, i)
+                continue
+            if ch == "(":
+                close_idx = _find_matching_paren(cleaned, i)
+                if close_idx == n - 1:
+                    candidate_open = i
+                    break
+                i = close_idx + 1
+                continue
+            i += 1
+
+        if (
+            candidate_open is None
+            or candidate_open == 0
+            or not cleaned[candidate_open - 1].isspace()
+        ):
+            break
+
+        inner = cleaned[candidate_open + 1 : -1].strip()
+        segments = _split_kv_params(inner, _STEP_ATTR_KEYS)
+        if not segments:
+            break
+
+        parsed_kvs: list[tuple[str, str]] = []
+        valid_group = True
+        for seg in segments:
+            check_seg = (
+                _unwrap_code_span(seg) if seg.startswith("`") and seg.endswith("`") else seg
+            )
+            if ":" not in check_seg and "=" not in check_seg:
+                valid_group = False
+                break
+            key, val = _extract_kv(seg)
+            if key not in _STEP_ATTR_KEYS:
+                valid_group = False
+                break
+            parsed_kvs.append((key, val))
+
+        if not valid_group:
+            break
+
+        for key, val in parsed_kvs:
+            canon = step_canonical_map[key]
+            if canon in attrs:
+                raise RecipeValidationError(
+                    f"Duplicate step attribute {key!r} in {text!r}"
+                )
+            if key == "when":
+                attrs["when"] = parse_condition(val)
+            elif key == "harness":
+                attrs["harness"] = val
+            elif key in ("profile", "model_profile"):
+                attrs["model_profile"] = val
+            elif key in ("fallback", "fallback_harnesses"):
+                attrs["fallback_harnesses"] = _parse_attr_list(val)
+            elif key in ("scope", "scopes", "write_scopes"):
+                attrs["write_scopes"] = _parse_attr_list(val)
+
+        cleaned = cleaned[:candidate_open].strip()
+
+    return cleaned, attrs
+
+
 def _extract_trailing_when(text: str) -> tuple[str, ConditionSpec | None]:
     """Split an optional trailing `(when: ...)` clause from a step expression."""
     cleaned = text.strip()
@@ -319,6 +565,14 @@ def _extract_trailing_when(text: str) -> tuple[str, ConditionSpec | None]:
     if not re.match(r"^when\s*[:=]", key_check, re.IGNORECASE):
         return cleaned, None
 
+    all_attr_keys = _STEP_ATTR_KEYS | _LOOP_ATTR_KEYS | _PARALLEL_ATTR_KEYS
+    segments = _split_kv_params(inner, all_attr_keys)
+    if len(segments) > 1:
+        raise RecipeValidationError(
+            f"Trailing '(when: ...)' clause cannot bundle extra parameters ({inner!r}); "
+            "place them in the header parameter list"
+        )
+
     _, cond_raw = _extract_kv(inner)
     cond = parse_condition(cond_raw)
     body = cleaned[:candidate_open].strip()
@@ -352,26 +606,29 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
     if cleaned.endswith(":"):
         cleaned = cleaned[:-1].strip()
 
-    # Handle optional trailing `(when: ...)` outside loop parens
-    cleaned, outer_when = _extract_trailing_when(cleaned)
-    if cleaned.endswith(":"):
-        cleaned = cleaned[:-1].strip()
+    outer_when: ConditionSpec | None = None
+    first_span = _first_paren_span(cleaned)
+    if first_span is not None and first_span[1] != len(cleaned) - 1:
+        cleaned, outer_when = _extract_trailing_when(cleaned)
+        if cleaned.endswith(":"):
+            cleaned = cleaned[:-1].strip()
 
-    open_idx = cleaned.find("(")
-    if open_idx == -1:
+    span = _first_paren_span(cleaned)
+    if span is None:
         raise RecipeValidationError(f"Malformed loop header at line {line_no}: {text!r}")
-    close_idx = _find_matching_paren(cleaned, open_idx)
+    open_idx, close_idx = span
     if close_idx != len(cleaned) - 1:
         raise RecipeValidationError(
             f"Unexpected trailing text after loop header at line {line_no}: {text!r}"
         )
 
     inner = cleaned[open_idx + 1 : close_idx].strip()
-    segments = [s.strip() for s in _split_top_level(inner, ",") if s.strip()]
+    segments = _split_kv_params(inner, _LOOP_ATTR_KEYS, allow_leading_positional=True)
 
     max_iters: int | None = None
     until_cond: ConditionSpec | None = None
     inner_when: ConditionSpec | None = None
+    seen_keys: set[str] = set()
 
     for idx, seg in enumerate(segments):
         unwrapped = _unwrap_code_span(seg).lower()
@@ -379,6 +636,9 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
             continue
         key, val = _extract_kv(seg)
         if key in ("max", "max_iters"):
+            if "max_iters" in seen_keys:
+                raise RecipeValidationError(f"Duplicate loop 'max' at line {line_no}")
+            seen_keys.add("max_iters")
             try:
                 max_iters = int(val)
             except ValueError as exc:
@@ -386,8 +646,14 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
                     f"Loop 'max' must be an integer at line {line_no} (got {val!r})"
                 ) from exc
         elif key == "until":
+            if "until" in seen_keys:
+                raise RecipeValidationError(f"Duplicate loop 'until' at line {line_no}")
+            seen_keys.add("until")
             until_cond = parse_condition(val)
         elif key == "when":
+            if "when" in seen_keys:
+                raise RecipeValidationError(f"Duplicate loop 'when' at line {line_no}")
+            seen_keys.add("when")
             inner_when = parse_condition(val)
         else:
             raise RecipeValidationError(
@@ -408,6 +674,110 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
 def _is_loop_header(text: str) -> bool:
     stripped = text.strip()
     return bool(_LOOP_HEAD_RE.match(stripped) or _LOOP_TUPLE_HEAD_RE.match(stripped))
+
+
+def _is_parallel_header(text: str) -> bool:
+    return bool(_PARALLEL_HEAD_RE.match(text.strip()))
+
+
+def _parse_bool_flag(raw: str, key: str, line_no: int) -> bool:
+    low = raw.strip().lower()
+    if low in ("true", "1", "yes"):
+        return True
+    if low in ("false", "0", "no"):
+        return False
+    raise RecipeValidationError(
+        f"Parallel '{key}' must be boolean (true/false) at line {line_no} (got {raw!r})"
+    )
+
+
+def _parse_parallel_header(
+    text: str, line_no: int
+) -> tuple[int, bool, str, ConditionSpec | None]:
+    """Parse `[tool] parallel` header into (max_concurrency, fail_fast, merge_strategy, when)."""
+    cleaned = text.strip()
+    if cleaned.endswith(":"):
+        cleaned = cleaned[:-1].strip()
+
+    outer_when: ConditionSpec | None = None
+    first_span = _first_paren_span(cleaned)
+    if first_span is not None and first_span[1] != len(cleaned) - 1:
+        cleaned, outer_when = _extract_trailing_when(cleaned)
+        if cleaned.endswith(":"):
+            cleaned = cleaned[:-1].strip()
+
+    max_concurrency = 4
+    fail_fast = False
+    merge_strategy = "disjoint-patch"
+    inner_when: ConditionSpec | None = None
+    seen_keys: set[str] = set()
+
+    span = _first_paren_span(cleaned)
+    prefix_head = cleaned[: span[0]].strip() if span is not None else cleaned.strip()
+    stripped_head = re.sub(
+        rf"^(?:`{_PARALLEL_TOKEN_PAT}`|{_PARALLEL_TOKEN_PAT})$",
+        "",
+        prefix_head,
+        flags=re.IGNORECASE,
+    ).strip()
+    if stripped_head:
+        raise RecipeValidationError(
+            f"Malformed parallel header at line {line_no}: expected '(...)' around options in "
+            f"{text!r}"
+        )
+    if span is not None:
+        open_idx, close_idx = span
+        if close_idx != len(cleaned) - 1:
+            raise RecipeValidationError(
+                f"Unexpected trailing text after parallel header at line {line_no}: {text!r}"
+            )
+        inner = cleaned[open_idx + 1 : close_idx].strip()
+        for seg in _split_kv_params(inner, _PARALLEL_ATTR_KEYS):
+            key, val = _extract_kv(seg)
+            if key in ("concurrency", "max_concurrency"):
+                if "max_concurrency" in seen_keys:
+                    raise RecipeValidationError(
+                        f"Duplicate parallel concurrency parameter at line {line_no}"
+                    )
+                seen_keys.add("max_concurrency")
+                try:
+                    max_concurrency = int(val)
+                except ValueError as exc:
+                    raise RecipeValidationError(
+                        f"Parallel '{key}' must be an integer at line {line_no} (got {val!r})"
+                    ) from exc
+            elif key == "fail_fast":
+                if "fail_fast" in seen_keys:
+                    raise RecipeValidationError(
+                        f"Duplicate parallel 'fail_fast' parameter at line {line_no}"
+                    )
+                seen_keys.add("fail_fast")
+                fail_fast = _parse_bool_flag(val, key, line_no)
+            elif key in ("merge", "merge_strategy"):
+                if "merge_strategy" in seen_keys:
+                    raise RecipeValidationError(
+                        f"Duplicate parallel merge parameter at line {line_no}"
+                    )
+                seen_keys.add("merge_strategy")
+                merge_strategy = val.strip().lower()
+            elif key == "when":
+                if "when" in seen_keys:
+                    raise RecipeValidationError(
+                        f"Duplicate parallel 'when' parameter at line {line_no}"
+                    )
+                seen_keys.add("when")
+                inner_when = parse_condition(val)
+            else:
+                raise RecipeValidationError(
+                    f"Unknown parallel parameter {key!r} at line {line_no} "
+                    "(allowed: concurrency, max_concurrency, fail_fast, merge, "
+                    "merge_strategy, when)"
+                )
+
+    if inner_when is not None and outer_when is not None:
+        raise RecipeValidationError(f"Duplicate 'when' clause on parallel step at line {line_no}")
+
+    return max_concurrency, fail_fast, merge_strategy, inner_when or outer_when
 
 
 def _line_indent(line: str) -> int:
@@ -501,19 +871,79 @@ def _parse_step_block(
             i = next_i
             continue
 
-        ref_expr, when_cond = _extract_trailing_when(content)
+        if _is_parallel_header(content):
+            max_conc, fail_fast, merge_strat, when_cond = _parse_parallel_header(content, line_no)
+            child_steps, next_i = _parse_step_block(
+                indexed_lines,
+                i + 1,
+                parent_indent=indent,
+                id_prefix=step_id,
+                allow_bullets=True,
+                resolve_recipes=resolve_recipes,
+                registry=registry,
+            )
+            if not child_steps:
+                raise RecipeValidationError(
+                    f"Parallel block at line {line_no} must contain >= 1 indented child step"
+                )
+            try:
+                steps.append(
+                    ParallelStep(
+                        id=step_id,
+                        max_concurrency=max_conc,
+                        fail_fast=fail_fast,
+                        merge_strategy=merge_strat,  # type: ignore[arg-type]
+                        steps=child_steps,
+                        when=when_cond,
+                    )
+                )
+            except ValidationError as exc:
+                raise RecipeValidationError(
+                    f"Invalid parallel block at line {line_no}: {exc}"
+                ) from exc
+            i = next_i
+            continue
+
+        ref_expr, step_attrs = _extract_step_attrs(content)
+        when_cond = step_attrs.get("when")
         if not ref_expr:
             raise RecipeValidationError(f"Missing step reference at line {line_no}: {stripped!r}")
         refs = _parse_refs_chain(ref_expr, resolve_recipes=resolve_recipes, registry=registry)
+        routing_keys = ("harness", "model_profile", "fallback_harnesses", "write_scopes")
+        extra_routing = any(k in step_attrs for k in routing_keys)
 
         try:
             if len(refs) == 1:
                 ref = refs[0]
                 if ref.primitive == "agent":
-                    steps.append(AgentStep(id=step_id, ref=ref, when=when_cond))
+                    steps.append(
+                        AgentStep(
+                            id=step_id,
+                            ref=ref,
+                            harness=step_attrs.get("harness"),
+                            model_profile=step_attrs.get("model_profile"),
+                            fallback_harnesses=step_attrs.get("fallback_harnesses", []),
+                            write_scopes=step_attrs.get("write_scopes", []),
+                            when=when_cond,
+                        )
+                    )
                 elif ref.primitive == "workflow":
-                    steps.append(WorkflowStep(id=step_id, ref=ref, when=when_cond))
+                    steps.append(
+                        WorkflowStep(
+                            id=step_id,
+                            ref=ref,
+                            harness=step_attrs.get("harness"),
+                            model_profile=step_attrs.get("model_profile"),
+                            fallback_harnesses=step_attrs.get("fallback_harnesses", []),
+                            write_scopes=step_attrs.get("write_scopes", []),
+                            when=when_cond,
+                        )
+                    )
                 elif ref.primitive == "tool" and ref.tool_kind == "gate":
+                    if extra_routing:
+                        raise RecipeValidationError(
+                            f"Gate step at line {line_no} cannot set harness/profile/scope attrs"
+                        )
                     steps.append(GateStep(id=step_id, ref=ref, when=when_cond))
                 else:
                     raise RecipeValidationError(
@@ -521,6 +951,10 @@ def _parse_step_block(
                         f"{line_no}"
                     )
             else:
+                if extra_routing:
+                    raise RecipeValidationError(
+                        f"Chain step at line {line_no} does not support harness/profile/scope attrs"
+                    )
                 steps.append(ChainStep(id=step_id, refs=refs, when=when_cond))
         except ValidationError as exc:
             raise RecipeValidationError(f"Invalid step at line {line_no}: {exc}") from exc
@@ -568,13 +1002,15 @@ def _parse_hook_line(
 
     on_raw: str | None = None
     when_raw: str | None = None
-    for seg in _split_top_level(params_raw, ","):
-        if not seg.strip():
-            continue
+    for seg in _split_kv_params(params_raw, _HOOK_ATTR_KEYS):
         key, val = _extract_kv(seg)
         if key == "on":
+            if on_raw is not None:
+                raise RecipeValidationError(f"Duplicate hook 'on' parameter at line {line_no}")
             on_raw = val
         elif key == "when":
+            if when_raw is not None:
+                raise RecipeValidationError(f"Duplicate hook 'when' parameter at line {line_no}")
             when_raw = val
         else:
             raise RecipeValidationError(
@@ -803,6 +1239,28 @@ def _format_step_lines(
             )
             continue
 
+        if isinstance(step, ParallelStep):
+            params = [
+                f"concurrency={step.max_concurrency}",
+                f"merge={step.merge_strategy}",
+            ]
+            if step.fail_fast:
+                params.append("fail_fast=true")
+            if step.when is not None:
+                params.append(f"when: {_format_code_span(step.when.raw)}")
+            out.append(f"{pad}{marker} {id_tag}`[tool] parallel` ({', '.join(params)}):")
+            out.extend(
+                _format_step_lines(
+                    step.steps,
+                    indent=indent + 3,
+                    numbered=False,
+                    id_prefix=step.id,
+                    canonical_refs=canonical_refs,
+                    compact_refs=compact_refs,
+                )
+            )
+            continue
+
         if isinstance(step, ChainStep):
             body = " -> ".join(
                 _format_ref(r, canonical_refs=canonical_refs, compact_refs=compact_refs)
@@ -815,10 +1273,21 @@ def _format_step_lines(
                 compact_refs=compact_refs,
             )
 
-        when_suffix = (
-            f" (when: {_format_code_span(step.when.raw)})" if step.when is not None else ""
-        )
-        out.append(f"{pad}{marker} {id_tag}{body}{when_suffix}")
+        attrs: list[str] = []
+        if isinstance(step, (AgentStep, WorkflowStep)):
+            if step.harness:
+                attrs.append(f"harness: {step.harness}")
+            if step.model_profile:
+                attrs.append(f"profile: {step.model_profile}")
+            if step.fallback_harnesses:
+                attrs.append(f"fallback: [{', '.join(step.fallback_harnesses)}]")
+            if step.write_scopes:
+                scopes_fmt = ", ".join(_format_scope_token(sc) for sc in step.write_scopes)
+                attrs.append(f"scope: [{scopes_fmt}]")
+        if step.when is not None:
+            attrs.append(f"when: {_format_code_span(step.when.raw)}")
+        attr_suffix = f" ({', '.join(attrs)})" if attrs else ""
+        out.append(f"{pad}{marker} {id_tag}{body}{attr_suffix}")
     return out
 
 

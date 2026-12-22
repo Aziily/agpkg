@@ -6,6 +6,7 @@ import contextlib
 import importlib
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -119,6 +120,23 @@ probe_isolation_runtime = _lazy_callable("agpkg.exec_env", "probe_isolation_runt
 load_recipe = _lazy_callable("agpkg.schema", "load_recipe")
 parse_agent_coord = _lazy_callable("agpkg.schema", "parse_agent_coord")
 wrap_repository = _lazy_callable("agpkg.wrap", "wrap_repository")
+dispatch_subagent = _lazy_callable("agpkg.dispatch", "dispatch_subagent")
+get_custom_harness = _lazy_callable("agpkg.harnesses", "get_custom_harness")
+get_isolated_harness_bin_dir = _lazy_callable(
+    "agpkg.harnesses", "get_isolated_harness_bin_dir"
+)
+get_isolated_harness_dir = _lazy_callable("agpkg.harnesses", "get_isolated_harness_dir")
+get_isolated_harness_home_dir = _lazy_callable(
+    "agpkg.harnesses", "get_isolated_harness_home_dir"
+)
+list_all_harnesses = _lazy_callable("agpkg.harnesses", "list_all_harnesses")
+provision_isolated_harness = _lazy_callable("agpkg.harnesses", "provision_isolated_harness")
+register_custom_harness = _lazy_callable("agpkg.harnesses", "register_custom_harness")
+remove_custom_harness = _lazy_callable("agpkg.harnesses", "remove_custom_harness")
+test_custom_harness = _lazy_callable("agpkg.harnesses", "test_custom_harness")
+cancel_run = _lazy_callable("agpkg.run_control", "cancel_run")
+list_runs = _lazy_callable("agpkg.run_control", "list_runs")
+read_run_events = _lazy_callable("agpkg.run_control", "read_run_events")
 
 _VALID_RECIPE_TIERS: tuple[str, ...] = ("verified_live", "install_tested", "experimental")
 
@@ -163,6 +181,16 @@ flow_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
+harness_app = typer.Typer(
+    name="harness",
+    help="List, register, isolate, probe, and remove custom or local harnesses.",
+    no_args_is_help=True,
+)
+runs_app = typer.Typer(
+    name="runs",
+    help="List active/historical runs and stream or inspect JSONL events.",
+    no_args_is_help=True,
+)
 _PANEL_CORE = "Core Workflow (Start Here)"
 _PANEL_CATALOG = "Catalog & Authoring"
 _PANEL_PROJECT = "Project, Profiles & Health"
@@ -171,9 +199,11 @@ _PANEL_OPTIONAL = "Optional Bridges & Tools"
 
 app.add_typer(env_app, name="env", rich_help_panel=_PANEL_CORE)
 app.add_typer(flow_app, name="flow", rich_help_panel=_PANEL_CORE)
+app.add_typer(runs_app, name="runs", rich_help_panel=_PANEL_CORE)
 app.add_typer(recipe_app, name="recipe", rich_help_panel=_PANEL_CATALOG)
 app.add_typer(project_app, name="project", rich_help_panel=_PANEL_PROJECT)
 app.add_typer(profile_app, name="profile", rich_help_panel=_PANEL_PROJECT)
+app.add_typer(harness_app, name="harness", rich_help_panel=_PANEL_PROJECT)
 app.add_typer(bridge_app, name="bridge", rich_help_panel=_PANEL_OPTIONAL)
 
 
@@ -182,8 +212,23 @@ def _emit_json(payload: Any) -> None:
     typer.echo(json.dumps(sanitized, indent=2, ensure_ascii=False))
 
 
+def _sanitize_error_text(raw: str) -> str:
+    cleaned = re.sub(
+        r"\s*\[type=[^\]]*?input_value=[^\]]*?\]",
+        "",
+        raw,
+        flags=re.DOTALL,
+    )
+    cleaned = re.sub(
+        r"\s*For further information visit https://errors\.pydantic\.dev/\S+",
+        "",
+        cleaned,
+    )
+    return redact_secrets(cleaned).strip()
+
+
 def _handle_error(exc: AgpkgError, *, json_output: bool) -> None:
-    msg = redact_secrets(str(exc))
+    msg = _sanitize_error_text(str(exc))
     if json_output:
         _emit_json({"ok": False, "error": type(exc).__name__, "message": msg})
     else:
@@ -1145,6 +1190,7 @@ def _mount_impl(
                 RunStatus.CLEANED,
                 RunStatus.FAILED,
                 RunStatus.COMPLETED,
+                RunStatus.CANCELLED,
             ):
                 raise RunStateError(
                     f"Cannot re-attach to run {validated_run_id!r} in terminal state "
@@ -2367,6 +2413,7 @@ def run_cmd(
     ),
     model_profile: str | None = typer.Option(
         None,
+        "--profile",
         "--model-profile",
         help="Model profile (defaults to agpkg.project.toml or active profile).",
     ),
@@ -2873,6 +2920,7 @@ def flow_run_cmd(
     ),
     model_profile: str | None = typer.Option(
         None,
+        "--profile",
         "--model-profile",
         help="Model profile (defaults to agpkg.project.toml or active profile).",
     ),
@@ -2951,6 +2999,443 @@ def flow_run_cmd(
 
     if not dry_run and not result.get("ok"):
         raise typer.Exit(code=1)
+
+
+def _parse_argv_template_inputs(
+    argv_template: list[str] | None,
+    arg_tokens: list[str] | None,
+) -> list[str]:
+    tokens: list[str] = []
+    if argv_template:
+        for item in argv_template:
+            stripped = item.strip()
+            if len(argv_template) == 1 and stripped.startswith("["):
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    raise AgpkgError(f"Invalid --argv-template JSON array: {exc}") from exc
+                if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
+                    raise AgpkgError("--argv-template JSON must be an array of strings")
+                tokens.extend(parsed)
+            else:
+                tokens.append(item)
+    if arg_tokens:
+        tokens.extend(arg_tokens)
+    if not tokens:
+        raise AgpkgError("At least one --arg or --argv-template token is required")
+    return tokens
+
+
+def _parse_env_pairs(pairs: list[str] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise AgpkgError("Invalid env override; expected KEY=VAL")
+        k, v = pair.split("=", 1)
+        out[k.strip()] = v
+    return out
+
+
+@harness_app.command("list")
+def harness_list_cmd(
+    target: Annotated[
+        Path | None,
+        typer.Option("--target", help="Optional target project directory."),
+    ] = None,
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """List built-in and custom registered harnesses with availability probes."""
+    try:
+        resolved_target = guard_not_home_target(target) if target is not None else None
+        harnesses_map = list_all_harnesses(workspace_root=resolved_target)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json({"ok": True, "harnesses": harnesses_map})
+        return
+
+    for h_name, info in sorted(harnesses_map.items()):
+        kind = info.get("kind") or ("builtin" if info.get("builtin", True) else "custom")
+        avail = "AVAILABLE" if info.get("available") else "MISSING"
+        bin_path = info.get("binary") or info.get("path") or "-"
+        typer.echo(f"{h_name:<16} [{kind}] {avail}  {bin_path}")
+
+
+@harness_app.command("show")
+def harness_show_cmd(
+    name: str = typer.Argument(..., help="Registered custom or built-in harness name."),
+    target: Annotated[
+        Path | None,
+        typer.Option("--target", help="Optional target project directory."),
+    ] = None,
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Inspect a registered custom or built-in harness configuration."""
+    cleaned = name.strip().lower()
+    try:
+        resolved_target = guard_not_home_target(target) if target is not None else None
+        custom = get_custom_harness(cleaned)
+        if custom is not None:
+            payload: dict[str, Any] = {
+                "ok": True,
+                "kind": "custom",
+                "harness": cleaned,
+                "spec": custom.model_dump(mode="json"),
+            }
+        else:
+            all_map = list_all_harnesses(workspace_root=resolved_target)
+            if cleaned not in all_map:
+                raise AgpkgError(f"Harness {name!r} is not registered")
+            payload = {
+                "ok": True,
+                "kind": "builtin",
+                "harness": cleaned,
+                "probe": all_map[cleaned],
+            }
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(payload)
+    else:
+        typer.echo(json.dumps(sanitize_json_value(payload), indent=2, ensure_ascii=False))
+
+
+@harness_app.command("register")
+def harness_register_cmd(
+    name: str = typer.Argument(..., help="Custom harness slug (cannot override built-in names)."),
+    binary: str = typer.Option(..., "--binary", help="Executable binary name or absolute path."),
+    argv_template: Annotated[
+        list[str] | None,
+        typer.Option("--argv-template", help="Argv template token (repeatable) or JSON array."),
+    ] = None,
+    arg: Annotated[
+        list[str] | None,
+        typer.Option("--arg", help="Single argv template token (repeatable)."),
+    ] = None,
+    readonly_arg: Annotated[
+        list[str] | None,
+        typer.Option("--readonly-arg", help="Extra read-only mode arg (repeatable)."),
+    ] = None,
+    write_arg: Annotated[
+        list[str] | None,
+        typer.Option("--write-arg", help="Extra write mode arg (repeatable)."),
+    ] = None,
+    auth_env: Annotated[
+        list[str] | None,
+        typer.Option("--auth-env", help="Required auth env var name (repeatable)."),
+    ] = None,
+    env_override: Annotated[
+        list[str] | None,
+        typer.Option("--env-override", "--env", help="Env override KEY=VAL (repeatable)."),
+    ] = None,
+    version_arg: Annotated[
+        list[str] | None,
+        typer.Option("--version-arg", help="Version probe arg (repeatable)."),
+    ] = None,
+    output_format: Literal["text", "json", "jsonl"] = typer.Option(
+        "text", "--output-format", help="Output parser format: text | json | jsonl."
+    ),
+    result_json_path: str = typer.Option(
+        "", "--result-json-path", help="Dotted JSON path to extract summary."
+    ),
+    isolation_mode: Literal["ephemeral-run", "persistent-local"] = typer.Option(
+        "ephemeral-run",
+        "--isolation-mode",
+        help="Isolation mode: ephemeral-run | persistent-local.",
+    ),
+    base_harness: str = typer.Option(
+        "custom",
+        "--base-harness",
+        help="Base harness template: custom | claude | codex | dsh | agy | opencode.",
+    ),
+    fast_model: str = typer.Option("", "--fast-model", help="Model id for fast profile."),
+    balanced_model: str = typer.Option("", "--balanced-model", help="Model id for balanced."),
+    strong_model: str = typer.Option("", "--strong-model", help="Model id for strong profile."),
+    description: str = typer.Option("", "--description", help="Human description."),
+    force: bool = typer.Option(False, "--force", help="Overwrite if already registered."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Validate and register a custom CLI harness in $AGPKG_HOME/harnesses.json."""
+    try:
+        tokens = _parse_argv_template_inputs(argv_template, arg)
+        env_map = _parse_env_pairs(env_override)
+        spec_dict: dict[str, Any] = {
+            "name": name,
+            "transport": "cli",
+            "isolation_mode": isolation_mode,
+            "base_harness": base_harness.strip().lower(),
+            "binary": binary,
+            "argv_template": tokens,
+            "readonly_args": list(readonly_arg or []),
+            "write_args": list(write_arg or []),
+            "auth_env_vars": list(auth_env or []),
+            "env_overrides": env_map,
+            "output_format": output_format,
+            "result_json_path": result_json_path,
+            "fast_model": fast_model,
+            "balanced_model": balanced_model,
+            "strong_model": strong_model,
+            "version_args": list(version_arg) if version_arg is not None else ["--version"],
+            "description": description,
+        }
+        saved = register_custom_harness(spec_dict, force=force)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    payload = {"ok": True, "spec": saved.model_dump(mode="json")}
+    if json_output:
+        _emit_json(payload)
+    else:
+        typer.echo(f"[REGISTERED] harness={saved.name} ({saved.binary}, {saved.isolation_mode})")
+
+
+@harness_app.command("isolate")
+def harness_isolate_cmd(
+    name: str = typer.Argument(..., help="Isolated custom harness name (e.g. dsh-local)."),
+    from_base: str = typer.Option(
+        "custom",
+        "--from",
+        help="Template harness: dsh | claude | codex | agy | opencode | custom.",
+    ),
+    binary: str = typer.Option("", "--binary", help="Explicit binary path or name."),
+    mode: Literal["persistent-local", "ephemeral-run"] = typer.Option(
+        "persistent-local",
+        "--mode",
+        help="Isolation mode: persistent-local | ephemeral-run.",
+    ),
+    description: str = typer.Option("", "--description", help="Human description."),
+    force: bool = typer.Option(False, "--force", help="Overwrite if already registered."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Provision a 0700 local isolated harness under $AGPKG_HOME/harnesses/<name>/{bin,home}."""
+    try:
+        spec = provision_isolated_harness(
+            name,
+            base_harness=from_base.strip().lower(),
+            binary=binary,
+            isolation_mode=mode,
+            description=description,
+            force=force,
+        )
+        h_dir = str(get_isolated_harness_dir(spec.name))
+        bin_dir = str(get_isolated_harness_bin_dir(spec.name))
+        home_dir = str(get_isolated_harness_home_dir(spec.name))
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    payload = {
+        "ok": True,
+        "spec": spec.model_dump(mode="json"),
+        "harness_dir": h_dir,
+        "bin_dir": bin_dir,
+        "home_dir": home_dir,
+    }
+    if json_output:
+        _emit_json(payload)
+    else:
+        typer.echo(f"[ISOLATED] harness={spec.name} dir={h_dir} mode={spec.isolation_mode}")
+
+
+@harness_app.command("test")
+def harness_test_cmd(
+    name: str = typer.Argument(..., help="Custom or built-in harness name to probe."),
+    target: Annotated[
+        Path | None,
+        typer.Option("--target", help="Optional target project directory."),
+    ] = None,
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Safely probe a registered custom or built-in harness binary."""
+    cleaned = name.strip().lower()
+    try:
+        resolved_target = guard_not_home_target(target) if target is not None else None
+        if cleaned in ALL_HARNESSES:
+            all_map = list_all_harnesses(workspace_root=resolved_target)
+            info = all_map.get(cleaned, {})
+            avail = bool(info.get("available"))
+            probe_res: dict[str, Any] = {
+                "ok": avail,
+                "harness": cleaned,
+                "available": avail,
+                "path": info.get("binary") or info.get("path"),
+                "version": str(info.get("version") or ""),
+                "error": "" if avail else str(info.get("reason") or "not available"),
+            }
+        else:
+            probe_res = test_custom_harness(cleaned, workspace_root=resolved_target)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(probe_res)
+    else:
+        st = "OK" if probe_res.get("ok") else "FAIL"
+        typer.echo(
+            f"[{st}] harness={probe_res.get('harness')} path={probe_res.get('path') or '-'} "
+            f"version={probe_res.get('version') or '-'}"
+        )
+        if probe_res.get("error"):
+            typer.echo(f"  error: {probe_res['error']}", err=True)
+
+    if not probe_res.get("ok"):
+        raise typer.Exit(code=1)
+
+
+@harness_app.command("rm")
+def harness_rm_cmd(
+    name: str = typer.Argument(..., help="Custom harness name to remove."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Remove a registered custom harness (refuses built-in harnesses)."""
+    cleaned = name.strip().lower()
+    try:
+        remove_custom_harness(cleaned)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    payload = {"ok": True, "removed": cleaned}
+    if json_output:
+        _emit_json(payload)
+    else:
+        typer.echo(f"[REMOVED] custom harness {cleaned!r}")
+
+
+@app.command("dispatch", rich_help_panel=_PANEL_CORE)
+def dispatch_cmd(
+    task: str = typer.Option(..., "--task", help="Subagent task prompt."),
+    harness: str = typer.Option("auto", "--harness", help="Harness name or 'auto'."),
+    target: Annotated[
+        Path,
+        typer.Option("--target", help="Target git project directory (refuses $HOME)."),
+    ] = Path("."),
+    readonly: bool | None = typer.Option(
+        None,
+        "--readonly/--worktree",
+        help="Use ro-snapshot (default) or isolated git-worktree.",
+    ),
+    profile: str = typer.Option("default", "--profile", "--model-profile", help="Model profile."),
+    protect: Annotated[
+        list[str] | None,
+        typer.Option("--protect", help="Hash-protected path/glob (repeatable)."),
+    ] = None,
+    verify_cmd: str = typer.Option(
+        "", "--verify-cmd", help="Verification shell command in isolated worktree."
+    ),
+    timeout: float = typer.Option(300.0, "--timeout", help="Execution timeout in seconds."),
+    events_jsonl: bool = typer.Option(
+        False, "--events-jsonl", help="Stream NDJSON events to stdout during execution."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Dispatch an ephemeral recipe-free subagent through agpkg's 5-stage isolation pipeline."""
+    is_readonly = True if readonly is None else readonly
+    try:
+        result = dispatch_subagent(
+            target_root=target,
+            task=task,
+            harness=harness,
+            readonly=is_readonly,
+            model_profile=profile,
+            protect_globs=list(protect or []),
+            verify_command=verify_cmd,
+            timeout_s=timeout,
+            emit_events_stdout=events_jsonl,
+        )
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(result)
+    else:
+        st = "OK" if result.get("ok") else "FAIL"
+        typer.echo(
+            f"[{st}] run_id={result.get('run_id')} harness={result.get('harness')} "
+            f"mode={result.get('mode')} status={result.get('status')}"
+        )
+        if result.get("summary"):
+            typer.echo(str(result["summary"]))
+        if result.get("error"):
+            typer.echo(f"[ERROR] {result['error']}", err=True)
+
+    if not result.get("ok"):
+        raise typer.Exit(code=1)
+
+
+@runs_app.command("list")
+def runs_list_cmd(
+    status: str | None = typer.Option(None, "--status", help="Filter by status (e.g. RUNNING)."),
+    limit: int = typer.Option(50, "--limit", help="Maximum number of run summaries."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """List active and historical runs under $AGPKG_HOME/runs (newest first)."""
+    try:
+        runs = list_runs(status=status, limit=limit)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    payload = {"ok": True, "runs": runs, "total": len(runs)}
+    if json_output:
+        _emit_json(payload)
+    else:
+        for item in runs:
+            typer.echo(
+                f"{item['run_id']}  status={item['status']}  "
+                f"harness={','.join(item.get('harness') or []) or '-'}"
+            )
+
+
+@runs_app.command("events")
+def runs_events_cmd(
+    run_id: str = typer.Argument(..., help="Target run_id or flow_run_id."),
+    since: int = typer.Option(0, "--since", help="Only return events with seq > since."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Read secret-redacted JSONL lifecycle events for a run."""
+    try:
+        validated = validate_run_id(run_id)
+        events = read_run_events(validated, since=since)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    payload = {"ok": True, "run_id": validated, "since": since, "events": events}
+    if json_output:
+        _emit_json(payload)
+    else:
+        for ev in events:
+            typer.echo(json.dumps(sanitize_json_value(ev), ensure_ascii=False))
+
+
+@app.command("cancel", rich_help_panel=_PANEL_CORE)
+def cancel_cmd(
+    run_id: str = typer.Argument(..., help="Active run_id to terminate."),
+    cleanup: bool = typer.Option(False, "--cleanup", help="Remove temporary worktree/assets."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Cancel an active run via SIGTERM->SIGKILL and transition its state to CANCELLED."""
+    try:
+        res = cancel_run(run_id, cleanup=cleanup)
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(res)
+    else:
+        typer.echo(
+            f"[CANCELLED] run_id={res['run_id']} killed={res['killed_pids']} "
+            f"cleaned_up={res['cleaned_up']}"
+        )
 
 
 _PANEL_ORDER: dict[str, int] = {
