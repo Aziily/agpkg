@@ -74,47 +74,79 @@ def _probe_single_harness(
     *,
     workspace_root: Path | None,
     home_dir: Path,
+    agpkg_home: Path | None = None,
+    trust_workspace_bins: bool = False,
 ) -> dict[str, Any]:
+    from agpkg.harnesses import is_trusted_executable_path, trusted_search_path
+
     spec = _HARNESS_PROBES[harness]
     checked: list[str] = []
     seen_checked: set[str] = set()
     found_binary: str | None = None
+    workspace_local = False
 
-    def _check_path(candidate: Path) -> None:
-        nonlocal found_binary
+    def _check_path(candidate: Path, *, allow_workspace: bool = False) -> None:
+        nonlocal found_binary, workspace_local
         cand_str = str(candidate)
         if cand_str in seen_checked:
             return
         seen_checked.add(cand_str)
         checked.append(cand_str)
-        if found_binary is None and _is_executable_file(candidate):
-            found_binary = str(candidate.resolve())
+        if found_binary is not None:
+            return
+        if is_trusted_executable_path(
+            candidate,
+            workspace_root=workspace_root,
+            agpkg_home=agpkg_home,
+            trust_workspace_bins=allow_workspace,
+        ):
+            resolved = str(candidate.resolve())
+            found_binary = resolved
+            if workspace_root is not None:
+                workspace_local = Path(resolved).is_relative_to(workspace_root.resolve())
 
-    # 0. Explicit env override (e.g., AGPKG_OPENCODE_BIN)
+    # 0. Explicit env override (e.g., AGPKG_OPENCODE_BIN) - must be trusted, never workspace-local
     env_var = spec.get("env_override")
     if env_var:
         env_val = os.environ.get(str(env_var), "").strip()
         if env_val:
-            _check_path(Path(env_val).expanduser())
+            _check_path(Path(env_val).expanduser(), allow_workspace=trust_workspace_bins)
 
-    # 1. Workspace-local wrappers (e.g., <workspace>/bin/<harness>-local or .harness/...)
-    if workspace_root is not None:
-        for rel in spec["rel_bins"]:
-            _check_path(workspace_root / rel)
-
-    # 2. PATH binaries (e.g., claude, agy, codex, dsh, codex-local, dsh-local)
+    # 1. Trusted PATH binaries outside untrusted workspace/cwd trees
+    safe_path = trusted_search_path(
+        workspace_root=workspace_root,
+        agpkg_home=agpkg_home,
+        trust_workspace_bins=trust_workspace_bins,
+    )
     for bin_name in spec["path_bins"]:
         if bin_name not in seen_checked:
             seen_checked.add(bin_name)
             checked.append(bin_name)
-        if found_binary is None:
-            resolved = shutil.which(bin_name)
+        if found_binary is None and safe_path:
+            resolved = shutil.which(bin_name, path=safe_path)
             if resolved:
-                found_binary = str(Path(resolved).resolve())
+                cand_resolved = Path(resolved)
+                if is_trusted_executable_path(
+                    cand_resolved,
+                    workspace_root=workspace_root,
+                    agpkg_home=agpkg_home,
+                    trust_workspace_bins=trust_workspace_bins,
+                ):
+                    resolved_str = str(cand_resolved.resolve())
+                    found_binary = resolved_str
+                    if workspace_root is not None:
+                        workspace_local = Path(resolved_str).is_relative_to(
+                            workspace_root.resolve()
+                        )
 
-    # 3. User-local ~/bin/<harness>-local and ~/.harness/... (read-only stat; never mutates host)
+    # 2. User-local ~/bin/<harness>-local and ~/.harness/... (read-only stat; never mutates host)
     for rel in spec["rel_bins"]:
-        _check_path(home_dir / rel)
+        _check_path(home_dir / rel, allow_workspace=trust_workspace_bins)
+
+    # 3. Workspace-local wrappers ONLY when explicitly trusted (never auto-selected by default)
+    if workspace_root is not None and trust_workspace_bins:
+        for rel in spec["rel_bins"]:
+            _check_path(workspace_root / rel, allow_workspace=True)
 
     bootloader_installed = False
     if workspace_root is not None:
@@ -125,6 +157,7 @@ def _probe_single_harness(
         "harness": harness,
         "available": found_binary is not None,
         "binary": found_binary,
+        "workspace_local": workspace_local,
         "candidates_checked": checked,
         "bootloader_installed": bootloader_installed,
     }
@@ -132,14 +165,59 @@ def _probe_single_harness(
 
 def detect_installed_harnesses(
     workspace_root: Path | None = None,
+    *,
+    agpkg_home: Path | None = None,
+    trust_workspace_bins: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Probe claude, agy, codex, and dsh binaries read-only without touching host global dirs."""
+    """Probe built-in and custom registered harnesses read-only without trusting repo wrappers."""
     ws = workspace_root.resolve() if workspace_root is not None else None
     home_dir = Path.home()
-    return {
-        harness: _probe_single_harness(harness, workspace_root=ws, home_dir=home_dir)
+    probed: dict[str, dict[str, Any]] = {
+        harness: {
+            **_probe_single_harness(
+                harness,
+                workspace_root=ws,
+                home_dir=home_dir,
+                agpkg_home=agpkg_home,
+                trust_workspace_bins=trust_workspace_bins,
+            ),
+            "builtin": True,
+            "transport": "cli",
+        }
         for harness in ALL_HARNESSES
     }
+
+    from agpkg.harnesses import (
+        get_isolated_harness_home_dir,
+        load_harnesses_store,
+        resolve_custom_harness_binary,
+    )
+
+    store = load_harnesses_store(agpkg_home)
+    for custom_name, spec in store.harnesses.items():
+        if custom_name in probed:
+            continue
+        binary_path, checked = resolve_custom_harness_binary(
+            spec,
+            workspace_root=ws,
+            agpkg_home=agpkg_home,
+        )
+        probed[custom_name] = {
+            "harness": custom_name,
+            "available": binary_path is not None,
+            "binary": binary_path,
+            "candidates_checked": checked,
+            "bootloader_installed": False,
+            "builtin": False,
+            "transport": spec.transport,
+            "isolation_mode": spec.isolation_mode,
+            "base_harness": spec.base_harness,
+            "isolated_home": str(get_isolated_harness_home_dir(custom_name, agpkg_home)),
+            "description": spec.description,
+            "output_format": spec.output_format,
+            "auth_env_vars": list(spec.auth_env_vars),
+        }
+    return probed
 
 
 def _normalize_harnesses(harnesses: Sequence[str]) -> list[HarnessName]:

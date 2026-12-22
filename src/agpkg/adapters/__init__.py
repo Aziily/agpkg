@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agpkg.errors import RecipeValidationError
@@ -15,6 +16,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "LEGAL_AGY_MODELS": ("agpkg.adapters.agy", "LEGAL_AGY_MODELS"),
     "LEGAL_AGY_TOOLS": ("agpkg.adapters.agy", "LEGAL_AGY_TOOLS"),
     "AntigravityAdapter": ("agpkg.adapters.agy", "AntigravityAdapter"),
+    "CustomCliAdapter": ("agpkg.adapters.custom", "CustomCliAdapter"),
     "map_agy_tools": ("agpkg.adapters.agy", "map_agy_tools"),
     "restore_agy_mcp_config": ("agpkg.adapters.agy", "restore_agy_mcp_config"),
     "HarnessAdapter": ("agpkg.adapters.base", "HarnessAdapter"),
@@ -61,28 +63,38 @@ def __getattr__(name: str) -> Any:
     return value
 
 
-def get_adapter(harness: HarnessName) -> HarnessAdapter:
-    """Return the HarnessAdapter instance for the requested harness."""
-    if harness == "claude":
+def get_adapter(harness: HarnessName, *, agpkg_home: Path | None = None) -> HarnessAdapter:
+    """Return the HarnessAdapter instance for a built-in or registered custom harness."""
+    cleaned = harness.strip().lower()
+    if cleaned == "claude":
         from agpkg.adapters.claude import ClaudeCodeAdapter
 
         return ClaudeCodeAdapter()
-    if harness == "agy":
+    if cleaned == "agy":
         from agpkg.adapters.agy import AntigravityAdapter
 
         return AntigravityAdapter()
-    if harness == "codex":
+    if cleaned == "codex":
         from agpkg.adapters.codex import CodexAdapter
 
         return CodexAdapter()
-    if harness == "dsh":
+    if cleaned == "dsh":
         from agpkg.adapters.dsh import DshAdapter
 
         return DshAdapter()
-    if harness == "opencode":
+    if cleaned == "opencode":
         from agpkg.adapters.opencode import OpenCodeAdapter
 
         return OpenCodeAdapter()
+
+    from agpkg.harnesses import get_custom_harness
+
+    custom_spec = get_custom_harness(cleaned, agpkg_home=agpkg_home)
+    if custom_spec is not None:
+        from agpkg.adapters.custom import CustomCliAdapter
+
+        return CustomCliAdapter(custom_spec)
+
     raise RecipeValidationError(f"Unsupported harness: {harness!r}")
 
 
@@ -90,6 +102,7 @@ __all__ = [
     "AntigravityAdapter",
     "ClaudeCodeAdapter",
     "CodexAdapter",
+    "CustomCliAdapter",
     "DshAdapter",
     "HarnessAdapter",
     "LEGAL_AGY_MODELS",

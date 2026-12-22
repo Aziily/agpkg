@@ -165,8 +165,10 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def atomic_write_private_text(path: Path, text: str) -> None:
-    """Atomically write UTF-8 text with mode 0600 from creation (no 0644 -> 0600 window)."""
+def atomic_write_private_bytes(path: Path, data: bytes) -> None:
+    """Atomically write raw bytes with mode 0600 from creation (refusing symlinks)."""
+    if path.is_symlink():
+        raise RunStateError(f"Refusing symlinked destination path: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     tmp_path: Path | None = None
@@ -183,20 +185,25 @@ def atomic_write_private_text(path: Path, text: str) -> None:
         raise OSError(f"Failed to create unique private temp file for {path}")
     try:
         try:
-            fh = os.fdopen(fd, "w", encoding="utf-8")
+            fh = os.fdopen(fd, "wb")
         except BaseException:
             with contextlib.suppress(OSError):
                 os.close(fd)
             raise
         with fh:
             os.fchmod(fh.fileno(), 0o600)
-            fh.write(text)
+            fh.write(data)
         os.replace(tmp_path, path)
     except BaseException:
         with contextlib.suppress(OSError):
             if tmp_path.exists() or tmp_path.is_symlink():
                 tmp_path.unlink()
         raise
+
+
+def atomic_write_private_text(path: Path, text: str) -> None:
+    """Atomically write UTF-8 text with mode 0600 from creation (no 0644 -> 0600 window)."""
+    atomic_write_private_bytes(path, text.encode("utf-8"))
 
 
 def is_same_or_parent(parent: Path, child: Path) -> bool:
@@ -246,10 +253,10 @@ def validate_run_artifact_path(
 
 
 def write_redacted_json(path: Path, data: Any) -> None:
-    """Atomically write JSON after applying secret redaction."""
+    """Atomically write 0600 JSON after applying secret redaction (refusing symlinks)."""
     sanitized = sanitize_json_value(data)
     payload = json.dumps(sanitized, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-    atomic_write_text(path, payload)
+    atomic_write_private_text(path, payload)
 
 
 def current_host_platform() -> str:
@@ -262,5 +269,5 @@ def current_host_platform() -> str:
 
 
 def write_redacted_text(path: Path, content: str) -> None:
-    """Atomically write text file after applying secret redaction."""
-    atomic_write_text(path, redact_secrets(content))
+    """Atomically write 0600 text file after applying secret redaction (refusing symlinks)."""
+    atomic_write_private_text(path, redact_secrets(content))

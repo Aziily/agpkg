@@ -30,18 +30,27 @@ IntegrationMode = Literal[
 WorkspaceMode = Literal["git-worktree", "ro-snapshot", "dedicated-dir"]
 SandboxMode = Literal["native", "none"]
 ModelTier = Literal["fast", "balanced", "strong"]
-HarnessName = Literal["claude", "agy", "codex", "dsh", "opencode"]
+BuiltinHarnessName = Literal["claude", "agy", "codex", "dsh", "opencode"]
+BUILTIN_HARNESSES: tuple[BuiltinHarnessName, ...] = (
+    "claude",
+    "agy",
+    "codex",
+    "dsh",
+    "opencode",
+)
+HarnessName = str
 RecipeTier = Literal["verified_live", "install_tested", "experimental"]
 
 
 class RunStatus(StrEnum):
-    """Standard 5-stage run lifecycle (SPEC.md Section 3.2)."""
+    """Standard run lifecycle (SPEC.md Section 3.2)."""
 
     PREPARED = "PREPARED"
     RUNNING = "RUNNING"
     VERIFYING = "VERIFYING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
     CLEANED = "CLEANED"
 
 
@@ -337,6 +346,7 @@ class VerifyResult(BaseModel):
     verify_stdout: str = ""
     verify_stderr: str = ""
     diff_path: str | None = None
+    error: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)
     verified_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -366,10 +376,24 @@ class RunState(BaseModel):
     background_pids: list[int] = Field(default_factory=list)
     audit_log_path: str
     report_path: str | None = None
+    workspace_cleaned: bool = False
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     active_phase: int = 1
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("harness")
+    @classmethod
+    def _validate_harnesses(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            cleaned = raw.strip().lower()
+            if not NAME_RE.match(cleaned):
+                raise ValueError(
+                    f"Invalid harness name {raw!r}: must match {NAME_RE.pattern}"
+                )
+            out.append(cleaned)
+        return out
 
 
 @dataclass(frozen=True)

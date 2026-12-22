@@ -67,12 +67,23 @@ def test_schema_v11_harnesses_ssh_pinning_mcp_names_and_lineage_spec() -> None:
         audit_log_path="/tmp/a.jsonl",
     )
     assert st.harness == ["claude", "agy", "codex", "dsh"]
+    custom_st = RunState(
+        run_id="r1-custom",
+        agent_name="rba",
+        recipe_path="/tmp/a.toml",
+        harness=["my-custom-cli"],
+        target_repo="/tmp/r",
+        workspace_dir="/tmp/w",
+        workspace_mode="git-worktree",
+        audit_log_path="/tmp/a.jsonl",
+    )
+    assert custom_st.harness == ["my-custom-cli"]
     with pytest.raises(ValidationError):
         RunState(
             run_id="r2",
             agent_name="rba",
             recipe_path="/tmp/a.toml",
-            harness=["unknown"],  # type: ignore[list-item]
+            harness=["bad harness!"],  # type: ignore[list-item]
             target_repo="/tmp/r",
             workspace_dir="/tmp/w",
             workspace_mode="git-worktree",

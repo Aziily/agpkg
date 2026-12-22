@@ -25,6 +25,9 @@ Following [docs/ADAPTER_GUIDE.md](ADAPTER_GUIDE.md) with project-local bootloade
 
 - [x] **OpenCode (`opencode`)**: Native read-only (`edit`/`write`/`patch`/`bash: deny`) & writable role compilation (`.opencode/agents/`, `opencode.json`) with live E2E verified on `opencode@1.19.6` + `deepseek/deepseek-flash`.
 - [ ] **Future community adapters**: Additional harnesses with native subagent / headless execution support can be added declaratively following [docs/ADAPTER_GUIDE.md](ADAPTER_GUIDE.md).
+- [ ] **Custom Harness Transport Extensions (`CustomHarnessSpec` in `src/agpkg/harnesses.py`)**:
+  - `transport: "http"`: Remote HTTP/Webhook subagent transport with fail-closed SSRF guardrails (DNS/IP private-network & loopback blocklists unless explicitly opt-in, scheme/redirect validation) and strict Bearer token `auth_env_vars` indirection (zero plaintext keys stored in `harnesses.json`).
+  - `transport: "mcp-stdio"`: Native `mcp-stdio` subagent/tool-server adapter transport reusing isolated per-run process bounds (`shell=False`, explicit env allowlisting, and deterministic teardown).
 
 ### 2. Registry & PyPI `0.2.x`
 

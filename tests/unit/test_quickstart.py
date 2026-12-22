@@ -30,17 +30,31 @@ def _make_fake_exe(path: Path) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def test_detect_harnesses_and_one_prompt_templates(tmp_path: Path) -> None:
+def test_detect_harnesses_and_one_prompt_templates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ws = tmp_path / "proj"
     ws.mkdir()
     _make_fake_exe(ws / "bin" / "claude-local")
     _make_fake_exe(ws / "bin" / "dsh-local")
 
-    detected = detect_installed_harnesses(workspace_root=ws)
-    assert set(detected.keys()) == set(ALL_HARNESSES)
+    # P0-NEW-1: Workspace-local wrappers must NOT be trusted or prioritized by default,
+    # even when PATH points at a global directory or nothing.
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    detected_default = detect_installed_harnesses(workspace_root=ws)
+    assert set(detected_default.keys()) == set(ALL_HARNESSES)
+    for h in ("claude", "dsh"):
+        assert detected_default[h]["available"] is False
+        assert detected_default[h]["binary"] is None
+        assert detected_default[h]["bootloader_installed"] is False
+
+    # Even with trust_workspace_bins=True, trusted PATH takes precedence over workspace wrappers.
+    detected_trusted = detect_installed_harnesses(workspace_root=ws, trust_workspace_bins=True)
     for h, exe in (("claude", "claude-local"), ("dsh", "dsh-local")):
-        assert detected[h]["available"] is True and detected[h]["bootloader_installed"] is False
-        assert detected[h]["binary"] == str((ws / "bin" / exe).resolve())
+        assert detected_trusted[h]["available"] is True
+        assert detected_trusted[h]["workspace_local"] is True
+        assert detected_trusted[h]["binary"] == str((ws / "bin" / exe).resolve())
 
     templates = build_one_prompt_templates(
         tmp_path / "my-app",

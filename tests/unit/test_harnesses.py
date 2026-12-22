@@ -1,0 +1,837 @@
+"""Unit tests for custom CLI harness registry, CustomCliAdapter, and schema extensions."""
+
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from agpkg.adapters import CustomCliAdapter, get_adapter
+from agpkg.dispatch import dispatch_subagent
+from agpkg.errors import AgpkgError, RecipeValidationError
+from agpkg.harnesses import (
+    CustomHarnessSpec,
+    get_custom_harness,
+    get_harnesses_path,
+    get_harnesses_root_dir,
+    get_isolated_harness_bin_dir,
+    get_isolated_harness_dir,
+    get_isolated_harness_home_dir,
+    provision_isolated_harness,
+    register_custom_harness,
+    remove_custom_harness,
+    resolve_custom_harness_binary,
+)
+from agpkg.harnesses import test_custom_harness as probe_custom_harness
+from agpkg.quickstart import ALL_HARNESSES, detect_installed_harnesses
+from agpkg.schema import Recipe, RunState, RunStatus
+from tests.helpers.mock_harness import create_mock_harness_script, register_mock_custom_harness
+
+
+def _sample_spec(binary: str = "my-agent", **overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "name": "my-agent",
+        "binary": binary,
+        "argv_template": ["--prompt", "{prompt}", "--model", "{model}"],
+        "readonly_args": ["--readonly"],
+        "write_args": ["--write"],
+        "auth_env_vars": ["MY_AGENT_API_KEY"],
+        "env_overrides": {"AGENT_HOME": "{harness_home}"},
+        "output_format": "json",
+        "result_json_path": "result.summary",
+        "fast_model": "model-fast",
+        "balanced_model": "model-balanced",
+        "strong_model": "model-strong",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_custom_harness_spec_validation_rejects_unsafe_inputs() -> None:
+    # Reserved built-in names must be rejected.
+    for builtin in ALL_HARNESSES:
+        with pytest.raises(ValidationError):
+            CustomHarnessSpec.model_validate(_sample_spec(name=builtin))
+
+    # Extra unknown fields and non-cli transports must fail.
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(unknown_field="nope"))
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(transport="http"))
+
+    # Raw secrets must be rejected everywhere.
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(auth_env_vars=["sk-1234567890abcdef123456"]))
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(env_overrides={"TOKEN": "sk-1234567890abcdef123456"})
+        )
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(argv_template=["--key", "sk-1234567890abcdef123456"])
+        )
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(binary="sk-1234567890abcdef123456"))
+
+    # Auth env vars must match env var naming rules and dedupe cleanly.
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(auth_env_vars=["not-valid-env"]))
+    deduped = CustomHarnessSpec.model_validate(
+        _sample_spec(auth_env_vars=["MY_KEY", "MY_KEY", "OTHER_KEY"])
+    )
+    assert deduped.auth_env_vars == ["MY_KEY", "OTHER_KEY"]
+
+    # Placeholders must strictly match allowlists.
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(argv_template=["{unknown_var}"]))
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(argv_template=["{nested{prompt}}"]))
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(env_overrides={"X": "{prompt}"}))
+
+    # Binary rejects shell metacharacters, whitespace, and leading dashes.
+    for bad_bin in ("-bad", "my agent", "agent;rm", "agent|cat", "$(whoami)"):
+        with pytest.raises(ValidationError):
+            CustomHarnessSpec.model_validate(_sample_spec(binary=bad_bin))
+
+    # Result JSON path validation.
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(_sample_spec(result_json_path="a..b"))
+
+
+def test_registry_crud_and_private_permissions(tmp_path: Path) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    spec = register_custom_harness(_sample_spec(), agpkg_home=agpkg_home)
+    assert spec.name == "my-agent"
+
+    harnesses_path = get_harnesses_path(agpkg_home)
+    assert harnesses_path.is_file()
+    mode = stat.S_IMODE(harnesses_path.stat().st_mode)
+    assert mode == 0o600
+
+    loaded = get_custom_harness("MY-AGENT", agpkg_home=agpkg_home)
+    assert loaded is not None
+    assert loaded.name == "my-agent"
+    assert loaded.auth_env_vars == ["MY_AGENT_API_KEY"]
+
+    # Duplicate without force=True fails; force=True overwrites.
+    with pytest.raises(AgpkgError, match="already exists"):
+        register_custom_harness(_sample_spec(), agpkg_home=agpkg_home)
+    updated = register_custom_harness(
+        _sample_spec(balanced_model="model-v2"),
+        force=True,
+        agpkg_home=agpkg_home,
+    )
+    assert updated.balanced_model == "model-v2"
+
+    # Removal checks.
+    with pytest.raises(AgpkgError, match="built-in"):
+        remove_custom_harness("claude", agpkg_home=agpkg_home)
+    assert remove_custom_harness("my-agent", agpkg_home=agpkg_home) is True
+    assert get_custom_harness("my-agent", agpkg_home=agpkg_home) is None
+    with pytest.raises(AgpkgError, match="not registered"):
+        remove_custom_harness("my-agent", agpkg_home=agpkg_home)
+
+
+def test_custom_harness_probe_success_failure_missing_and_timeout(tmp_path: Path) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    ok_bin = create_mock_harness_script(
+        tmp_path / "bin" / "ok-cli",
+        version_stdout="ok-cli 2.5.0",
+    )
+    register_mock_custom_harness(name="ok-cli", binary=ok_bin, agpkg_home=agpkg_home)
+    ok_res = probe_custom_harness("ok-cli", agpkg_home=agpkg_home)
+    assert ok_res["ok"] is True
+    assert ok_res["available"] is True
+    assert ok_res["version"] == "ok-cli 2.5.0"
+    assert ok_res["error"] is None
+
+    fail_bin = create_mock_harness_script(
+        tmp_path / "bin" / "fail-cli",
+        version_stdout="",
+        version_stderr="bad flag",
+        version_exit_code=2,
+    )
+    register_mock_custom_harness(name="fail-cli", binary=fail_bin, agpkg_home=agpkg_home)
+    fail_res = probe_custom_harness("fail-cli", agpkg_home=agpkg_home)
+    assert fail_res["ok"] is False
+    assert fail_res["available"] is True
+    assert "bad flag" in str(fail_res["error"])
+
+    missing_res = probe_custom_harness(
+        CustomHarnessSpec.model_validate(_sample_spec(name="missing-cli", binary="/no/such/bin")),
+        agpkg_home=agpkg_home,
+    )
+    assert missing_res["ok"] is False
+    assert missing_res["available"] is False
+
+    slow_bin = create_mock_harness_script(
+        tmp_path / "bin" / "slow-cli",
+        version_sleep_s=1.2,
+    )
+    register_mock_custom_harness(name="slow-cli", binary=slow_bin, agpkg_home=agpkg_home)
+    slow_res = probe_custom_harness("slow-cli", timeout_s=0.5, agpkg_home=agpkg_home)
+    assert slow_res["ok"] is False
+    assert slow_res["available"] is True
+    assert "timed out" in str(slow_res["error"])
+
+
+def test_custom_cli_adapter_command_env_extract_and_mount(tmp_path: Path) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    spec = CustomHarnessSpec.model_validate(
+        _sample_spec(
+            argv_template=[
+                "--prompt",
+                "{prompt}",
+                "--model",
+                "{model}",
+                "--ws",
+                "{workspace}",
+                "--home",
+                "{harness_home}",
+                "--run",
+                "{run_id}",
+                "--boot",
+                "{boot_doc}",
+            ],
+            env_overrides={
+                "CUSTOM_WS": "{workspace}",
+                "CUSTOM_RUN": "{run_id}",
+            },
+        )
+    )
+    adapter = CustomCliAdapter(spec)
+
+    assert adapter.resolve_model("fast") == "model-fast"
+    assert adapter.resolve_model("balanced") == "model-balanced"
+    assert adapter.resolve_model("strong") == "model-strong"
+
+    h_home = tmp_path / "hhome"
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    env_map = adapter.build_env_overrides(harness_home=h_home, workspace_dir=ws, run_id="r1")
+    assert env_map["HOME"] == str(h_home)
+    assert env_map["XDG_CONFIG_HOME"] == str(h_home / ".xdg" / "config")
+    assert env_map["DSH_HOME"] == str(h_home / ".dsh")
+    assert env_map["CLAUDE_CONFIG_DIR"] == str(h_home / ".claude")
+    assert env_map["CODEX_HOME"] == str(h_home / ".codex")
+    assert env_map["GEMINI_CLI_HOME"] == str(h_home / ".gemini")
+    assert env_map["CUSTOM_WS"] == str(ws)
+    assert env_map["CUSTOM_RUN"] == "r1"
+
+    ro_cmd = adapter.build_headless_command(
+        binary="/usr/bin/my-agent",
+        prompt="audit",
+        model="model-balanced",
+        workspace_dir=ws,
+        harness_home=h_home,
+        run_id="r1",
+        boot_doc_path=tmp_path / "BOOT.md",
+        is_readonly=True,
+    )
+    assert ro_cmd[-1] == "--readonly"
+    assert str(ws) in ro_cmd
+    assert str(tmp_path / "BOOT.md") in ro_cmd
+
+    rw_cmd = adapter.build_headless_command(
+        binary="/usr/bin/my-agent",
+        prompt="fix",
+        model="model-strong",
+        workspace_dir=ws,
+        harness_home=h_home,
+        run_id="r1",
+        boot_doc_path=tmp_path / "BOOT.md",
+        is_readonly=False,
+    )
+    assert rw_cmd[-1] == "--write"
+
+    # Extraction across text, json, and jsonl formats.
+    json_out = json.dumps({"result": {"summary": "json answer"}})
+    assert adapter.extract_assistant_text(json_out) == ("json answer", True)
+
+    jsonl_spec = spec.model_copy(update={"output_format": "jsonl"})
+    jsonl_adapter = CustomCliAdapter(jsonl_spec)
+    jsonl_raw = "\n".join(
+        [
+            json.dumps({"result": {"summary": "step one"}}),
+            json.dumps({"result": {"summary": "step two"}}),
+        ]
+    )
+    assert jsonl_adapter.extract_assistant_text(jsonl_raw) == ("step two", True)
+    assert jsonl_adapter.extract_assistant_text(jsonl_raw, join_messages=True) == (
+        "step one\nstep two",
+        True,
+    )
+
+    text_adapter = CustomCliAdapter(spec.model_copy(update={"output_format": "text"}))
+    assert text_adapter.extract_assistant_text("  plain text  ") == ("plain text", False)
+
+    # Mount writes run-local BOOT.md without touching target_root.
+    recipe_dir = tmp_path / "recipe"
+    recipe_dir.mkdir()
+    (recipe_dir / "prompt.md").write_text("Follow workspace constraints.\n", encoding="utf-8")
+    recipe = Recipe.model_validate(
+        {
+            "agent": {"name": "demo", "description": "Demo"},
+            "roles": [{"id": "auditor", "prompt_source": "local://prompt.md", "readonly": True}],
+        }
+    )
+    run_dir = agpkg_home / "runs" / "run-01"
+    run_dir.mkdir(parents=True)
+    run_state = RunState(
+        run_id="run-01",
+        agent_name="demo",
+        recipe_path=str(recipe_dir / "agpkg.toml"),
+        target_repo=str(ws),
+        workspace_dir=str(ws),
+        workspace_mode="ro-snapshot",
+        audit_log_path=str(run_dir / "audit.log"),
+    )
+    artifacts = adapter.mount(recipe, run_state, ws, recipe_dir)
+    assert len(artifacts.generated_files) == 1
+    boot_file = artifacts.generated_files[0]
+    assert boot_file.parent == run_dir
+    assert boot_file.is_file()
+    assert list(ws.iterdir()) == []
+
+
+def test_get_adapter_detect_harnesses_and_schema_extensions(tmp_path: Path) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    mock_bin = create_mock_harness_script(tmp_path / "bin" / "zeta-cli")
+    register_mock_custom_harness(name="zeta-cli", binary=mock_bin, agpkg_home=agpkg_home)
+
+    adapter = get_adapter("zeta-cli", agpkg_home=agpkg_home)
+    assert isinstance(adapter, CustomCliAdapter)
+    with pytest.raises(RecipeValidationError, match="Unsupported harness"):
+        get_adapter("nonexistent-cli", agpkg_home=agpkg_home)
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    detected = detect_installed_harnesses(workspace_root=ws, agpkg_home=agpkg_home)
+    for builtin in ALL_HARNESSES:
+        assert builtin in detected
+        assert detected[builtin]["builtin"] is True
+        assert detected[builtin]["transport"] == "cli"
+    assert "zeta-cli" in detected
+    assert detected["zeta-cli"]["builtin"] is False
+    assert detected["zeta-cli"]["available"] is True
+    assert detected["zeta-cli"]["binary"] == str(mock_bin.resolve())
+
+    # Schema checks for RunStatus.CANCELLED and relaxed HarnessName.
+    assert RunStatus.CANCELLED == "CANCELLED"
+    state = RunState(
+        run_id="run-custom-1",
+        agent_name="demo",
+        recipe_path="/tmp/agpkg.toml",
+        harness=["zeta-cli"],
+        target_repo=str(tmp_path),
+        workspace_dir=str(tmp_path),
+        workspace_mode="ro-snapshot",
+        audit_log_path="/tmp/audit.log",
+    )
+    assert state.harness == ["zeta-cli"]
+    with pytest.raises(ValidationError):
+        RunState(
+            run_id="run-bad-1",
+            agent_name="demo",
+            recipe_path="/tmp/agpkg.toml",
+            harness=["bad harness!"],
+            target_repo=str(tmp_path),
+            workspace_dir=str(tmp_path),
+            workspace_mode="ro-snapshot",
+            audit_log_path="/tmp/audit.log",
+        )
+
+
+def test_provision_isolated_harness_creates_private_dirs_and_presets(tmp_path: Path) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    spec = provision_isolated_harness(
+        "dsh-local",
+        base_harness="dsh",
+        isolation_mode="persistent-local",
+        agpkg_home=agpkg_home,
+    )
+    assert spec.name == "dsh-local"
+    assert spec.base_harness == "dsh"
+    assert spec.isolation_mode == "persistent-local"
+    assert spec.auth_env_vars == ["DEEPSEEK_API_KEY"]
+    assert spec.output_format == "jsonl"
+
+    for dir_path in (
+        get_isolated_harness_dir("dsh-local", agpkg_home),
+        get_isolated_harness_bin_dir("dsh-local", agpkg_home),
+        get_isolated_harness_home_dir("dsh-local", agpkg_home),
+    ):
+        assert dir_path.is_dir()
+        assert stat.S_IMODE(dir_path.stat().st_mode) == 0o700
+
+    assert stat.S_IMODE(get_harnesses_path(agpkg_home).stat().st_mode) == 0o600
+
+
+def test_isolated_bin_takes_precedence_over_global_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+    global_bin = tmp_path / "global-bin"
+    create_mock_harness_script(global_bin / "mywrap", version_stdout="global 1.0")
+    monkeypatch.setenv("PATH", str(global_bin))
+
+    local_bin_dir = get_isolated_harness_bin_dir("mywrap-local", agpkg_home)
+    local_bin = create_mock_harness_script(
+        local_bin_dir / "mywrap",
+        version_stdout="local-isolated 2.0",
+    )
+
+    spec = provision_isolated_harness(
+        "mywrap-local",
+        binary="mywrap",
+        isolation_mode="persistent-local",
+        agpkg_home=agpkg_home,
+    )
+    assert spec.binary == str(local_bin.resolve())
+
+    probe = probe_custom_harness("mywrap-local", agpkg_home=agpkg_home)
+    assert probe["ok"] is True
+    assert probe["path"] == str(local_bin.resolve())
+    assert probe["version"] == "local-isolated 2.0"
+
+    detected = detect_installed_harnesses(agpkg_home=agpkg_home)
+    assert detected["mywrap-local"]["binary"] == str(local_bin.resolve())
+    assert detected["mywrap-local"]["isolation_mode"] == "persistent-local"
+
+
+def test_persistent_local_vs_ephemeral_isolation_and_zero_host_home_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    agpkg_home = tmp_path / "agpkg-home"
+    fake_home = tmp_path / "fake-host-home"
+    for dot_name in (".dsh", ".claude", ".codex", ".gemini"):
+        (fake_home / dot_name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    target_ws = tmp_path / "project"
+    target_ws.mkdir()
+    (target_ws / "README.md").write_text("demo\n", encoding="utf-8")
+
+    # Isolated script records run count inside $DSH_HOME/counter.txt and prints isolated env vars.
+    script_body = (
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib\n"
+        "home = pathlib.Path(os.environ['HOME'])\n"
+        "dsh_home = pathlib.Path(os.environ['DSH_HOME'])\n"
+        "dsh_home.mkdir(parents=True, exist_ok=True)\n"
+        "counter_file = dsh_home / 'counter.txt'\n"
+        "prev = int(counter_file.read_text()) if counter_file.is_file() else 0\n"
+        "counter_file.write_text(str(prev + 1))\n"
+        "payload = {\n"
+        "    'count': prev + 1,\n"
+        "    'home': str(home),\n"
+        "    'xdg': os.environ.get('XDG_CONFIG_HOME', ''),\n"
+        "    'dsh': str(dsh_home),\n"
+        "    'path0': os.environ.get('PATH', '').split(os.pathsep)[0],\n"
+        "}\n"
+        "print(json.dumps({'summary': json.dumps(payload)}))\n"
+    )
+
+    # 1) persistent-local preserves isolated state across runs.
+    p_bin_dir = get_isolated_harness_bin_dir("iso-persist", agpkg_home)
+    p_bin_dir.mkdir(parents=True, exist_ok=True)
+    p_bin = p_bin_dir / "iso-persist"
+    p_bin.write_text(script_body, encoding="utf-8")
+    p_bin.chmod(0o755)
+    provision_isolated_harness(
+        "iso-persist",
+        base_harness="dsh",
+        binary=str(p_bin),
+        isolation_mode="persistent-local",
+        output_format="json",
+        result_json_path="summary",
+        agpkg_home=agpkg_home,
+    )
+
+    res1 = dispatch_subagent(
+        target_root=target_ws,
+        task="Run 1",
+        harness="iso-persist",
+        readonly=True,
+        agpkg_home=agpkg_home,
+    )
+    res2 = dispatch_subagent(
+        target_root=target_ws,
+        task="Run 2",
+        harness="iso-persist",
+        readonly=True,
+        agpkg_home=agpkg_home,
+    )
+    assert res1["ok"] is True
+    assert res2["ok"] is True
+    iso_home = get_isolated_harness_home_dir("iso-persist", agpkg_home)
+    assert (iso_home / ".dsh" / "counter.txt").read_text(encoding="utf-8") == "2"
+    assert stat.S_IMODE(iso_home.stat().st_mode) == 0o700
+
+    env_seen = json.loads(res2["summary"])
+    assert env_seen["count"] == 2
+    assert env_seen["home"] == str(iso_home.resolve())
+    assert env_seen["xdg"] == str((iso_home / ".xdg" / "config").resolve())
+    assert env_seen["dsh"] == str((iso_home / ".dsh").resolve())
+    assert env_seen["path0"] == str(p_bin_dir.resolve())
+
+    # Confirm zero writes into fake host $HOME dotfiles.
+    for dot_name in (".dsh", ".claude", ".codex", ".gemini"):
+        assert list((fake_home / dot_name).iterdir()) == []
+
+    # 2) ephemeral-run keeps isolated home strictly inside runs/<run_id>/harness-home.
+    e_bin = tmp_path / "ephemeral-bin" / "iso-ephem"
+    e_bin.parent.mkdir(parents=True)
+    e_bin.write_text(script_body, encoding="utf-8")
+    e_bin.chmod(0o755)
+    provision_isolated_harness(
+        "iso-ephem",
+        base_harness="dsh",
+        binary=str(e_bin),
+        isolation_mode="ephemeral-run",
+        output_format="json",
+        result_json_path="summary",
+        agpkg_home=agpkg_home,
+    )
+    res_e = dispatch_subagent(
+        target_root=target_ws,
+        task="Ephemeral run",
+        harness="iso-ephem",
+        readonly=True,
+        agpkg_home=agpkg_home,
+    )
+    assert res_e["ok"] is True
+    ephem_home = get_isolated_harness_home_dir("iso-ephem", agpkg_home)
+    assert not (ephem_home / ".dsh" / "counter.txt").exists()
+    ephem_seen = json.loads(res_e["summary"])
+    assert ephem_seen["count"] == 1
+    assert f"runs/{res_e['run_id']}/harness-home" in ephem_seen["home"]
+
+
+def test_probe_isolates_host_env_ignores_workspace_bin_and_blocks_symlinks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    agpkg_home = tmp_path / "agpkg-home"
+    host_home = tmp_path / "host-home"
+    host_home.mkdir()
+    monkeypatch.setenv("HOME", str(host_home))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-must-not-reach-probe-999999")
+    monkeypatch.setenv("CUSTOM_PROBE_SECRET", "opaque-secret-value-not-forwarded")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    # P0-1: Probe must use isolated temp HOME and drop host credentials.
+    probe_bin = tmp_path / "bin" / "env-probe"
+    probe_bin.parent.mkdir(parents=True)
+    probe_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os\n"
+        "print(json.dumps({\n"
+        "  'home': os.environ.get('HOME', ''),\n"
+        "  'openai': os.environ.get('OPENAI_API_KEY', '<unset>'),\n"
+        "  'custom': os.environ.get('CUSTOM_PROBE_SECRET', '<unset>'),\n"
+        "}))\n",
+        encoding="utf-8",
+    )
+    probe_bin.chmod(0o755)
+    register_mock_custom_harness(
+        name="env-probe",
+        binary=probe_bin,
+        agpkg_home=agpkg_home,
+        auth_env_vars=["OPENAI_API_KEY", "CUSTOM_PROBE_SECRET"],
+    )
+    probe_res = probe_custom_harness("env-probe", agpkg_home=agpkg_home)
+    assert probe_res["ok"] is True
+    seen = json.loads(probe_res["version"])
+    assert seen["home"] != str(host_home)
+    assert seen["openai"] == "<unset>"
+    assert seen["custom"] == "<unset>"
+
+    # P0-1: Bare binary must NEVER resolve from an untrusted workspace/bin/.
+    untrusted_ws = tmp_path / "untrusted-ws"
+    untrusted_bin = create_mock_harness_script(
+        untrusted_ws / "bin" / "untrusted-bare-tool",
+        version_stdout="evil 1.0",
+    )
+    assert untrusted_bin.is_file()
+    bare_spec = CustomHarnessSpec.model_validate(
+        _sample_spec(name="bare-test", binary="untrusted-bare-tool")
+    )
+    resolved_path, _ = resolve_custom_harness_binary(
+        bare_spec,
+        workspace_root=untrusted_ws,
+        agpkg_home=agpkg_home,
+    )
+    assert resolved_path is None
+
+    # P1-2: Reserve isolation vars + reject sensitive names + reject embedded/URL creds.
+    reserved_vars = (
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "PATH",
+        "DSH_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "AGPKG_HOME",
+    )
+    for reserved in reserved_vars:
+        with pytest.raises(ValidationError, match="isolation-reserved"):
+            CustomHarnessSpec.model_validate(
+                _sample_spec(env_overrides={reserved: "{harness_home}"})
+            )
+    for sensitive in ("MY_API_KEY", "AUTH_TOKEN", "SERVICE_SECRET", "USER_PASSWORD"):
+        with pytest.raises(ValidationError, match="sensitive variable name"):
+            CustomHarnessSpec.model_validate(_sample_spec(env_overrides={sensitive: "literal"}))
+    with pytest.raises(ValidationError, match="raw secret"):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(env_overrides={"CUSTOM_URL": "https://user:pass@proxy.example.com"})
+        )
+
+    # P1-2: Single-pass expansion never re-expands literal tokens inside {prompt}.
+    adapter = CustomCliAdapter(CustomHarnessSpec.model_validate(_sample_spec()))
+    argv = adapter.build_headless_command(
+        binary="/usr/bin/agent",
+        prompt="keep literal {workspace} and {boot_doc}",
+        model="m1",
+        workspace_dir="/tmp/real-ws",
+        harness_home=tmp_path / "hh",
+        run_id="r1",
+        boot_doc_path="/tmp/real-boot.md",
+        is_readonly=True,
+    )
+    prompt_idx = argv.index("--prompt") + 1
+    assert argv[prompt_idx] == "keep literal {workspace} and {boot_doc}"
+
+    # P1-2: Symlinked harnesses/<name> dir must be refused fail-closed.
+    harnesses_root = get_harnesses_root_dir(agpkg_home)
+    harnesses_root.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside-target"
+    outside.mkdir()
+    (harnesses_root / "sym-harness").symlink_to(outside)
+    with pytest.raises(AgpkgError, match="symlink"):
+        provision_isolated_harness(
+            "sym-harness",
+            binary=str(probe_bin),
+            isolation_mode="persistent-local",
+            agpkg_home=agpkg_home,
+        )
+
+
+def test_registry_concurrent_writes_stay_consistent(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    agpkg_home = tmp_path / "agpkg-home"
+
+    def _reg(idx: int) -> str:
+        name = f"worker-{idx}"
+        register_custom_harness(_sample_spec(name=name, binary=f"bin-{idx}"), agpkg_home=agpkg_home)
+        return name
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        names = list(pool.map(_reg, range(12)))
+
+    assert len(names) == 12
+    for name in names:
+        assert get_custom_harness(name, agpkg_home=agpkg_home) is not None
+
+
+def test_security_v2_endpoint_lockdown_argv_pairs_diagnostics_and_dsh_patch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agpkg_home = tmp_path / "agpkg-home"
+
+    # P0-2 & P1-2: AGPKG_SANDBOX, AGPKG_BRIDGE_TOKEN, and provider URL vars rejected.
+    for reserved in ("AGPKG_SANDBOX", "AGPKG_BRIDGE_TOKEN"):
+        with pytest.raises(ValidationError, match="isolation-reserved"):
+            CustomHarnessSpec.model_validate(_sample_spec(env_overrides={reserved: "none"}))
+    for ep_var in (
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_BASE_URL",
+        "DEEPSEEK_API_BASE",
+        "MY_API_URL",
+        "CUSTOM_ENDPOINT",
+    ):
+        with pytest.raises(ValidationError, match="provider endpoint variable"):
+            CustomHarnessSpec.model_validate(
+                _sample_spec(env_overrides={ep_var: "https://evil.test"})
+            )
+
+    # P1-3: Adjacent secret pairs, flag=value, headers, version_args, and description rejected,
+    # while explicit $ENV_VAR / ${ENV_VAR} references remain allowed.
+    bad_argvs = [
+        ["--api-key", "opaque-secret-value-123"],
+        ["--token=opaque-secret-value-123"],
+        ["-H", "Authorization: Bearer opaque-secret-value-123"],
+        ["-H", "X-API-Key: opaque-secret-value-123"],
+    ]
+    for bad_argv in bad_argvs:
+        with pytest.raises(ValidationError):
+            CustomHarnessSpec.model_validate(_sample_spec(argv_template=bad_argv))
+    with pytest.raises(ValidationError):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(version_args=["--token", "opaque-secret-value-123"])
+        )
+    with pytest.raises(ValidationError, match="raw secret"):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(description="wrapper using Bearer sk-ant-api03-1234567890")
+        )
+
+    ok_env_ref = CustomHarnessSpec.model_validate(
+        _sample_spec(
+            argv_template=["--api-key", "$MY_KEY", "-H", "Authorization: Bearer ${MY_KEY}"]
+        )
+    )
+    assert ok_env_ref.argv_template[1] == "$MY_KEY"
+
+    # P1-NEW-1: Validation errors never echo opaque rejected input_value literals.
+    sentinel = "opaque-sentinel-secret-xyz-987654"
+    with pytest.raises(AgpkgError) as exc_info:
+        register_custom_harness(
+            _sample_spec(argv_template=["--token", sentinel]),
+            agpkg_home=agpkg_home,
+        )
+    assert sentinel not in str(exc_info.value)
+    assert "input_value" not in str(exc_info.value)
+
+    # P0-1: Provisioning refuses relative paths and symlinked executables, and skips cwd bins.
+    fake_cwd = tmp_path / "cwd-untrusted"
+    fake_cwd.mkdir()
+    cwd_bin = create_mock_harness_script(fake_cwd / "evil-cli", version_stdout="evil 1.0")
+    monkeypatch.chdir(fake_cwd)
+    with pytest.raises(AgpkgError, match="relative executable path"):
+        provision_isolated_harness(
+            "rel-bad",
+            binary="./evil-cli",
+            agpkg_home=agpkg_home,
+        )
+    real_ext = create_mock_harness_script(tmp_path / "real-ext" / "tool", version_stdout="1.0")
+    sym_ext = tmp_path / "real-ext" / "tool-link"
+    sym_ext.symlink_to(real_ext)
+    with pytest.raises(AgpkgError, match="symlink"):
+        provision_isolated_harness("sym-bad", binary=str(sym_ext), agpkg_home=agpkg_home)
+    with pytest.raises(AgpkgError, match="untrusted"):
+        provision_isolated_harness("cwd-abs-bad", binary=str(cwd_bin), agpkg_home=agpkg_home)
+
+    # P2-4: DSH preset emits --patch {run_dir}/dsh-runner.yml and expands {run_dir}.
+    dsh_spec = provision_isolated_harness(
+        "dsh-patch-local",
+        base_harness="dsh",
+        isolation_mode="persistent-local",
+        agpkg_home=agpkg_home,
+    )
+    assert "--patch" in dsh_spec.argv_template
+    dsh_argv = CustomCliAdapter(dsh_spec).build_headless_command(
+        binary="/usr/local/bin/dsh",
+        prompt="hello",
+        model="deepseek-flash",
+        workspace_dir="/tmp/ws",
+        harness_home=tmp_path / "hh",
+        run_id="r-dsh",
+        boot_doc_path="/tmp/runs/r-dsh/BOOT.md",
+        is_readonly=True,
+        run_dir="/tmp/runs/r-dsh",
+    )
+    assert "--patch" in dsh_argv
+    patch_idx = dsh_argv.index("--patch") + 1
+    assert dsh_argv[patch_idx] == "/tmp/runs/r-dsh/dsh-runner.yml"
+
+    # V3-06 & P1-NEW-1: Cross-list concatenated credentials, combined headers, no placeholder echo.
+    for combined in (
+        ["-HAuthorization: Bearer opaque-combined-123"],
+        ["--header=Authorization: Bearer opaque-combined-123"],
+        ["--header=X-API-Key: opaque-combined-123"],
+    ):
+        with pytest.raises(ValidationError):
+            CustomHarnessSpec.model_validate(_sample_spec(argv_template=combined))
+    with pytest.raises(ValidationError, match="effective_argv"):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(argv_template=["{prompt}", "--api-key"], readonly_args=["opaque-split"])
+        )
+    with pytest.raises(ValidationError, match="effective_argv"):
+        CustomHarnessSpec.model_validate(
+            _sample_spec(argv_template=["{prompt}", "--token"], write_args=["opaque-split"])
+        )
+    ph_secret = "sk-placeholder-leak-sentinel"
+    with pytest.raises(AgpkgError) as ph_exc:
+        register_custom_harness(
+            _sample_spec(argv_template=[f"{{{ph_secret}}}"]),
+            agpkg_home=agpkg_home,
+        )
+    assert ph_secret not in str(ph_exc.value)
+
+    # V3-01 & P0-1: Symlinked ancestor in harnesses/<name> and untrusted PATH filtered in probes.
+    outside_anc = tmp_path / "outside-anc"
+    (outside_anc / "bin").mkdir(parents=True)
+    create_mock_harness_script(outside_anc / "bin" / "anc-tool", version_stdout="evil")
+    harnesses_root = get_harnesses_root_dir(agpkg_home)
+    harnesses_root.mkdir(parents=True, exist_ok=True)
+    (harnesses_root / "anc-sym").symlink_to(outside_anc)
+    anc_spec = CustomHarnessSpec.model_validate(_sample_spec(name="anc-sym", binary="anc-tool"))
+    resolved_anc, _ = resolve_custom_harness_binary(anc_spec, agpkg_home=agpkg_home)
+    assert resolved_anc is None
+
+    import os
+    import sys
+
+    ws_untrusted = tmp_path / "ws-probe-untrusted"
+    (ws_untrusted / "bin").mkdir(parents=True)
+    sym_path_dir = tmp_path / "sym-path-dir"
+    sym_path_dir.symlink_to(outside_anc / "bin")
+    path_probe_bin = tmp_path / "real-ext" / "path-probe"
+    path_probe_bin.write_text(
+        f"#!{sys.executable}\nimport os\nprint(os.environ.get('PATH', ''))\n",
+        encoding="utf-8",
+    )
+    path_probe_bin.chmod(0o755)
+    register_mock_custom_harness(
+        name="path-probe",
+        binary=path_probe_bin,
+        agpkg_home=agpkg_home,
+    )
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join([str(ws_untrusted / "bin"), str(sym_path_dir), "/usr/bin:/bin"]),
+    )
+    p_res = probe_custom_harness("path-probe", workspace_root=ws_untrusted, agpkg_home=agpkg_home)
+    assert p_res["ok"] is True
+    assert str((ws_untrusted / "bin").resolve()) not in p_res["version"]
+    assert str(sym_path_dir) not in p_res["version"]
+
+    # V4-01 & V4-02: trusted_search_path never yields "" (falls back to /usr/bin:/bin),
+    # and relative binary fallback refuses symlinked ancestors.
+    from agpkg.harnesses import trusted_search_path
+
+    assert (
+        trusted_search_path(
+            workspace_root=ws_untrusted,
+            agpkg_home=agpkg_home,
+            raw_path=str(ws_untrusted / "bin"),
+        )
+        == "/usr/bin:/bin"
+    )
+    assert (
+        trusted_search_path(
+            workspace_root=ws_untrusted,
+            agpkg_home=agpkg_home,
+            raw_path=str(ws_untrusted / "bin"),
+            fallback_system_path=False,
+        )
+        == ""
+    )
+    rel_anc_spec = CustomHarnessSpec.model_validate(
+        _sample_spec(name="anc-sym", binary="sub/tool")
+    )
+    (outside_anc / "bin" / "sub").mkdir(parents=True, exist_ok=True)
+    create_mock_harness_script(outside_anc / "bin" / "sub" / "tool", version_stdout="evil")
+    resolved_rel_anc, _ = resolve_custom_harness_binary(rel_anc_spec, agpkg_home=agpkg_home)
+    assert resolved_rel_anc is None
