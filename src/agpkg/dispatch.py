@@ -19,6 +19,7 @@ from agpkg.harnesses import (
     get_custom_harness,
     has_likely_raw_secret,
     is_trusted_executable_path,
+    validate_model_identifier,
 )
 from agpkg.orchestrator import execute_agent_run
 from agpkg.paths import (
@@ -370,6 +371,7 @@ def dispatch_subagent(
     harness: str = "auto",
     readonly: bool = True,
     model_profile: str = "default",
+    model_override: str | None = None,
     protect_globs: Sequence[str] = (),
     verify_command: str = "",
     timeout_s: float = 300.0,
@@ -381,6 +383,9 @@ def dispatch_subagent(
     Creates ephemeral recipe files strictly inside ``$AGPKG_HOME/runs/<run_id>/`` without
     writing any configuration files into ``target_root``.
     """
+    clean_model_override = validate_model_identifier(
+        model_override, field_name="model_override"
+    )
     resolved_target = guard_not_home_target(Path(target_root))
     if not resolved_target.is_dir():
         raise AgpkgError(f"Target root directory does not exist: {resolved_target}")
@@ -461,6 +466,7 @@ def dispatch_subagent(
             agpkg_home=resolved_home,
             disallow_shell=readonly,
             preserve_outcome=True,
+            model_override=clean_model_override,
         )
     except AgpkgError as exc:
         redacted_err = redact_secrets(str(exc), extra_secrets)
@@ -590,6 +596,8 @@ def dispatch_subagent(
         "harness": selected_harness,
         "mode": mode,
         "status": state_status,
+        "resolved_model": result.get("resolved_model"),
+        "model_override": clean_model_override,
         "cleaned": cleaned,
         "verified": verified,
         "tampered": tampered,

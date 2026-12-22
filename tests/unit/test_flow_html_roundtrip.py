@@ -16,10 +16,13 @@ from agpkg.errors import AgpkgError, RecipeValidationError
 from agpkg.flow.html_compiler import (
     FLOW_CATALOG_SCRIPT_ID,
     FLOW_IR_SCRIPT_ID,
+    FLOW_RUNTIME_CATALOG_SCRIPT_ID,
     _extract_catalog_script_payload,
     _extract_ir_script_payload,
+    _extract_runtime_catalog_script_payload,
     compile_flow_html,
     decompile_flow_html,
+    render_flow_html,
 )
 from agpkg.flow.parser import format_flow_md, parse_flow_md
 from agpkg.flow.schema import (
@@ -33,6 +36,7 @@ from agpkg.flow.schema import (
     parse_condition,
     parse_flow_ref,
 )
+from agpkg.flow.workspace import sync_flow_workspace
 from agpkg.lineage import list_registry
 
 
@@ -318,3 +322,145 @@ def test_cli_byte_for_byte_roundtrip_builtin_flows(
         == 0
     )
     assert out_md.read_bytes() == src.read_bytes()
+
+
+def test_html_studio_bilingual_zh_default_runtime_catalog_and_model_roundtrip(
+    tmp_path: Path,
+) -> None:
+    assert render_flow_html is compile_flow_html
+
+    flow_md = (
+        "---\n"
+        "agpkg_flow: 1\n"
+        "name: bilingual-studio\n"
+        "provenance: flow::local::bilingual-studio::main\n"
+        "harnesses: [claude, codex]\n"
+        "execution_mode: native-subagent\n"
+        "---\n\n"
+        "# bilingual-studio\n\n"
+        "## Flow\n"
+        "1. `[agent] build::local::coder::main` "
+        "(harness: claude, model: cursor/gpt-6.3-astra@1m, profile: magpie-main)\n"
+        "2. `[tool] gate::verify`\n"
+    )
+    doc = parse_flow_md(flow_md, resolve_recipes=False)
+
+    # Default lang="zh" + secret-sanitized runtime_catalog
+    html_zh = render_flow_html(
+        doc,
+        runtime_catalog={
+            "harnesses": ["my-isolated", "-bad"],
+            "models": [
+                "cursor/gpt-6.3-astra@1m",
+                "cursor/gemini-4-neon@300k",
+                "sk-secret-do-not-embed1234",
+                "bad model with space",
+            ],
+            "profiles": ["magpie-main", "sk-bad-profile"],
+        },
+    )
+    assert '<html lang="zh-CN" data-default-lang="zh">' in html_zh
+    assert "编辑" in html_zh and "模式: 原生子代理" in html_zh
+    assert "sk-secret-do-not-embed1234" not in html_zh
+    assert "sk-bad-profile" not in html_zh
+    assert f'<script id="{FLOW_RUNTIME_CATALOG_SCRIPT_ID}" type="application/json">' in html_zh
+
+    rt_payload = json.loads(_extract_runtime_catalog_script_payload(html_zh))
+    assert "native-subagent" in rt_payload["harnesses"]
+    assert "my-isolated" in rt_payload["harnesses"]
+    assert rt_payload["models"] == [
+        "cursor/gpt-6.3-astra@1m",
+        "cursor/gemini-4-neon@300k",
+    ]
+    assert rt_payload["profiles"] == ["magpie-main"]
+
+    # Lossless roundtrip via decompile_flow_html preserves execution_mode + step.model
+    assert decompile_flow_html(html_zh) == doc
+
+    # Explicit lang="en" renders English chrome while keeping runtime catalog list format safe
+    html_en = render_flow_html(
+        doc,
+        lang="en",
+        catalog={
+            "recipes": [],
+            "harnesses": ["codex"],
+            "models": ["cursor/gpt-6.3-astra@1m"],
+            "profiles": ["default"],
+        },
+    )
+    assert '<html lang="en" data-default-lang="en">' in html_en
+    assert ">Edit<" in html_en
+    assert json.loads(_extract_catalog_script_payload(html_en)) == []
+    assert "cursor/gpt-6.3-astra@1m" in _extract_runtime_catalog_script_payload(html_en)
+
+    with pytest.raises(RecipeValidationError, match="Unsupported UI language"):
+        render_flow_html(doc, lang="fr")
+
+    # Verify flow workspace sync forwards lang & runtime_catalog cleanly
+    ws_repo = tmp_path / "ws-repo"
+    (ws_repo / ".agpkg" / "custom" / "markdown").mkdir(parents=True)
+    (ws_repo / ".agpkg" / "custom" / "markdown" / "demo.flow.md").write_text(
+        flow_md, encoding="utf-8"
+    )
+    sync_res = sync_flow_workspace(
+        ws_repo / ".agpkg",
+        direction="md-to-html",
+        resolve_recipes=False,
+        agpkg_home=tmp_path / "home",
+        lang="zh",
+        runtime_catalog={"models": ["cursor/gpt-6.3-astra@1m"], "profiles": ["magpie-main"]},
+    )
+    assert sync_res["counts"]["md_to_html"] == 1
+    synced_html = (ws_repo / ".agpkg" / "custom" / "webui" / "demo.html").read_text(
+        encoding="utf-8"
+    )
+    assert '<html lang="zh-CN" data-default-lang="zh">' in synced_html
+    assert "cursor/gpt-6.3-astra@1m" in _extract_runtime_catalog_script_payload(synced_html)
+
+    # Verify JS I18N parity, formatFlowMd roundtrip with execution_mode/model, & validateModelJS
+    node = shutil.which("node")
+    assert node is not None, "node is required for JS compiler parity verification"
+    match = re.search(r"</script>\s*<script>\s*(.*?)\s*</script>", html_zh, re.DOTALL)
+    assert match is not None
+    js_src = match.group(1)
+
+    const_m = re.search(
+        r"(const SVG_NS = .*?const GATE_OPS = new Set\([^\n]+\);)", js_src, re.DOTALL
+    )
+    parser_m = re.search(
+        r"(function parseFlowRefJS\(.*?)(\n\s*function isDetClause)", js_src, re.DOTALL
+    )
+    helper_m = re.search(
+        r"(/\* Deterministic Canonical FLOW\.md Serializer.*?)(\n\s*/\* Live Condition Simulator)",
+        js_src,
+        re.DOTALL,
+    )
+    assert const_m and parser_m and helper_m
+
+    harness = (
+        f"{const_m.group(1)}\n{parser_m.group(1)}\n{helper_m.group(1)}\n"
+        f"const doc = {_extract_ir_script_payload(html_zh)};\n"
+        "const zhKeys = Object.keys(I18N.zh).sort();\n"
+        "const enKeys = Object.keys(I18N.en).sort();\n"
+        "let secretRejected = false;\n"
+        "try { validateModelJS('sk-secret-token-123'); } catch (e) { secretRejected = true; }\n"
+        "let spaceRejected = false;\n"
+        "try { validateModelJS('bad model'); } catch (e) { spaceRejected = true; }\n"
+        "console.log(JSON.stringify({\n"
+        "  raw: formatFlowMd(doc, false, false),\n"
+        "  canon: formatFlowMd(doc, true, false),\n"
+        "  zhKeys,\n"
+        "  enKeys,\n"
+        "  secretRejected,\n"
+        "  spaceRejected,\n"
+        "  validModel: validateModelJS(' cursor/gpt-6.3-astra@1m ')\n"
+        "}));\n"
+    )
+    js_test = tmp_path / "bilingual_check.js"
+    js_test.write_text(harness, encoding="utf-8")
+    out = json.loads(subprocess.check_output([node, str(js_test)], text=True))
+    assert out["raw"] == format_flow_md(doc, canonical_refs=False)
+    assert out["canon"] == format_flow_md(doc, canonical_refs=True)
+    assert out["zhKeys"] == out["enKeys"] and len(out["zhKeys"]) >= 45
+    assert out["secretRejected"] is True and out["spaceRejected"] is True
+    assert out["validModel"] == "cursor/gpt-6.3-astra@1m"

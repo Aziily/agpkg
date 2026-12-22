@@ -59,6 +59,7 @@ from agpkg.harnesses import (
     is_trusted_executable_path,
     resolve_effective_harness_home,
     trusted_search_path,
+    validate_model_identifier,
 )
 from agpkg.paths import (
     current_host_platform,
@@ -1255,6 +1256,138 @@ def _check_platform_compatibility(
 
 NATIVE_ENGINE_AGENTS: tuple[str, ...] = ("openevolve",)
 VALID_RUN_ENGINES: frozenset[str] = frozenset({"playbook", "native"})
+VALID_EXECUTION_MODES: frozenset[str] = frozenset({"auto", "cross-harness", "native-subagent"})
+
+
+def resolve_effective_execution_mode(
+    execution_mode: str | None = "auto",
+    *,
+    harness: str | None = None,
+    model_profile: str | None = None,
+    agpkg_home: Path | None = None,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve effective execution mode ('cross-harness' vs 'native-subagent') safely."""
+    mode_norm = (execution_mode or "auto").strip().lower() or "auto"
+    if mode_norm not in VALID_EXECUTION_MODES:
+        allowed = ", ".join(sorted(VALID_EXECUTION_MODES))
+        raise RecipeValidationError(
+            f"Unsupported execution_mode {execution_mode!r}; expected one of: {allowed}"
+        )
+
+    resolved_home = get_agpkg_home(agpkg_home).resolve()
+    resolved_profile = (model_profile.strip() if model_profile else "") or get_active_profile_name(
+        resolved_home
+    )
+    probes = detect_installed_harnesses(
+        workspace_root=workspace_root,
+        agpkg_home=resolved_home,
+        trust_workspace_bins=False,
+    )
+
+    chosen_harness: str | None = None
+    custom_spec: CustomHarnessSpec | None = None
+    harness_avail = False
+    if harness and harness.strip():
+        chosen_harness = harness.strip().lower()
+        custom_spec = get_custom_harness(chosen_harness, agpkg_home=resolved_home)
+        probe = probes.get(chosen_harness) or {}
+        harness_avail = bool(probe.get("available"))
+        effective_base: HarnessName | None = (
+            _effective_base_harness(chosen_harness, custom_spec)
+            if (chosen_harness in ALL_HARNESSES or custom_spec is not None)
+            else None
+        )
+    else:
+        for h_cand in ALL_HARNESSES:
+            if probes.get(h_cand, {}).get("available"):
+                chosen_harness = h_cand
+                harness_avail = True
+                break
+        if chosen_harness is None:
+            for h_cand, h_info in sorted(probes.items()):
+                if not h_info.get("builtin", True) and h_info.get("available"):
+                    chosen_harness = h_cand
+                    custom_spec = get_custom_harness(h_cand, agpkg_home=resolved_home)
+                    harness_avail = True
+                    break
+        effective_base = (
+            _effective_base_harness(chosen_harness, custom_spec)
+            if chosen_harness is not None
+            else None
+        )
+
+    custom_prof = resolve_custom_profile_spec(resolved_profile, agpkg_home=resolved_home)
+    if custom_prof is not None:
+        has_api = (not custom_prof.api_key_env) or bool(
+            os.environ.get(custom_prof.api_key_env, "").strip()
+        )
+    elif resolved_profile == "deepseek-test":
+        has_api = bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+    else:
+        if custom_spec is not None:
+            auth_candidates: tuple[str, ...] = tuple(custom_spec.auth_env_vars)
+            if custom_spec.base_harness != "custom":
+                auth_candidates = (
+                    *auth_candidates,
+                    *_BUILTIN_HARNESS_AUTH_VARS.get(custom_spec.base_harness, ()),
+                )
+        elif effective_base is not None:
+            auth_candidates = _BUILTIN_HARNESS_AUTH_VARS.get(effective_base, ())
+        else:
+            all_auth: list[str] = []
+            for env_names in _BUILTIN_HARNESS_AUTH_VARS.values():
+                for env_name in env_names:
+                    if env_name not in all_auth:
+                        all_auth.append(env_name)
+            auth_candidates = tuple(all_auth)
+        has_api = any(bool(os.environ.get(var, "").strip()) for var in auth_candidates)
+
+    if mode_norm == "native-subagent":
+        effective_mode = "native-subagent"
+        reason_zh = "已显式选择原生子代理执行模式"
+        reason_en = "Explicit native-subagent mode selected"
+    elif mode_norm == "cross-harness":
+        effective_mode = "cross-harness"
+        reason_zh = ""
+        reason_en = ""
+    elif not has_api:
+        effective_mode = "native-subagent"
+        reason_zh = (
+            f"未检测到可用 API 密钥或模型配置（profile={resolved_profile}），"
+            "自动回退至原生子代理模式"
+        )
+        reason_en = (
+            f"No configured API key or profile credentials detected "
+            f"(profile={resolved_profile}); falling back to native-subagent mode"
+        )
+    elif not harness_avail:
+        effective_mode = "native-subagent"
+        reason_zh = (
+            f"未检测到可用的受信任外部 Harness（harness={chosen_harness or 'auto'}），"
+            "自动回退至原生子代理模式"
+        )
+        reason_en = (
+            f"No available trusted external harness executable detected "
+            f"(harness={chosen_harness or 'auto'}); falling back to native-subagent mode"
+        )
+    else:
+        effective_mode = "cross-harness"
+        reason_zh = ""
+        reason_en = ""
+
+    fallback_reason = f"{reason_zh} ({reason_en})." if reason_zh else ""
+    return {
+        "requested_mode": mode_norm,
+        "effective_mode": effective_mode,
+        "fallback_reason": fallback_reason,
+        "fallback_reason_zh": reason_zh,
+        "fallback_reason_en": reason_en,
+        "has_configured_api": has_api,
+        "harness": chosen_harness,
+        "harness_available": harness_avail,
+        "model_profile": resolved_profile,
+    }
 
 
 def _resolve_native_engine_llm(
@@ -1306,8 +1439,12 @@ def plan_agent_run(
     recipes_dir: Path | None = None,
     disallow_shell: bool = False,
     preserve_outcome: bool = False,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """Compute a side-effect-free execution plan for `agpkg run` (powers `--dry-run`)."""
+    clean_model_override = validate_model_identifier(
+        model_override, field_name="model_override"
+    )
     engine_norm = engine.strip().lower()
     if engine_norm not in VALID_RUN_ENGINES:
         allowed_eng = ", ".join(sorted(VALID_RUN_ENGINES))
@@ -1384,7 +1521,7 @@ def plan_agent_run(
     tier: ModelTier = (
         selected_role.model_tier if selected_role and selected_role.model_tier else None
     ) or recipe.harness.model_tier
-    resolved_model = _resolve_stage_model(
+    resolved_model = clean_model_override or _resolve_stage_model(
         tier,
         effective_base=effective_base,
         custom_harness_spec=custom_harness_spec,
@@ -1533,7 +1670,7 @@ def plan_agent_run(
         st_role_id: str | None = stage["role_id"]
         st_tier: ModelTier = stage["tier"]
         st_ro: bool = bool(stage["readonly"])
-        st_model = _resolve_stage_model(
+        st_model = clean_model_override or _resolve_stage_model(
             st_tier,
             effective_base=effective_base,
             custom_harness_spec=custom_harness_spec,
@@ -1654,6 +1791,7 @@ def plan_agent_run(
         "bootloader_installed": bool(probe["bootloader_installed"]),
         "model_profile": resolved_profile,
         "model_tier": tier,
+        "model_override": clean_model_override,
         "resolved_model": resolved_model,
         "auto_bridge": bridge_kind,
         "auto_bridge_upstream": (
@@ -1915,10 +2053,14 @@ def execute_agent_run(
     recipes_dir: Path | None = None,
     disallow_shell: bool = False,
     preserve_outcome: bool = False,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """Execute an isolated single-role, multi-stage Playbook DAG, or native engine run."""
     if timeout_s <= 0:
         raise AgpkgError(f"Timeout must be > 0 seconds, got {timeout_s}")
+    clean_model_override = validate_model_identifier(
+        model_override, field_name="model_override"
+    )
 
     run_t0 = time.monotonic()
     plan = plan_agent_run(
@@ -1941,6 +2083,7 @@ def execute_agent_run(
         agpkg_home=agpkg_home,
         recipes_dir=recipes_dir,
         disallow_shell=disallow_shell,
+        model_override=clean_model_override,
     )
     if dry_run:
         return plan
@@ -2078,7 +2221,7 @@ def execute_agent_run(
                     if first_role_stage is not None
                     else plan["model_tier"]
                 )
-                bridge_model = _resolve_bridge_upstream_model(
+                bridge_model = clean_model_override or _resolve_bridge_upstream_model(
                     bridge_tier,
                     resolved_profile,
                     custom,
@@ -2224,7 +2367,7 @@ def execute_agent_run(
 
                 # Synchronize per-stage upstream model on auto-bridges and codex/dsh configs.
                 if active_bridge is not None:
-                    stage_upstream_model = _resolve_bridge_upstream_model(
+                    stage_upstream_model = clean_model_override or _resolve_bridge_upstream_model(
                         st_tier,
                         resolved_profile,
                         custom,
@@ -2616,6 +2759,7 @@ def execute_agent_run(
         "multi_stage": plan["multi_stage"],
         "harness": selected_harness,
         "model_profile": resolved_profile,
+        "model_override": clean_model_override,
         "resolved_model": plan["resolved_model"],
         "auto_bridge": bridge_kind,
         "effective_sandbox": effective_sandbox,

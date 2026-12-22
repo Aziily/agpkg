@@ -22,6 +22,7 @@ GateOp = Literal["freeze", "verify", "checkpoint", "rollback"]
 HookTrigger = Literal["after_step", "after_loop_iter", "before_promote", "on_diff_changed"]
 ConditionCombinator = Literal["and", "or", "single"]
 ParallelMergeStrategy = Literal["disjoint-patch", "readonly-only"]
+ExecutionMode = Literal["auto", "cross-harness", "native-subagent"]
 
 VALID_PRIMITIVES: frozenset[str] = frozenset({"agent", "workflow", "tool"})
 VALID_TOOL_KINDS: frozenset[str] = frozenset({"gate", "loop", "hook", "parallel"})
@@ -29,7 +30,12 @@ VALID_GATE_OPS: frozenset[str] = frozenset({"freeze", "verify", "checkpoint", "r
 VALID_HOOK_TRIGGERS: frozenset[str] = frozenset(
     {"after_step", "after_loop_iter", "before_promote", "on_diff_changed"}
 )
+VALID_EXECUTION_MODES: tuple[ExecutionMode, ...] = ("auto", "cross-harness", "native-subagent")
 VALID_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "opencode")
+
+_LIKELY_RAW_SECRET_RE = re.compile(
+    r"(?i)^(sk-|gh[opusr]_|github_pat_|AIza[0-9A-Za-z_-]{10}|AKIA[0-9A-Z]{16}|hf_|xox[baprs]-|bearer\s+)"
+)
 
 KNOWN_PROVENANCE_KINDS: frozenset[str] = frozenset(
     {
@@ -111,6 +117,25 @@ def _validate_optional_profile(value: str | None) -> str | None:
         raise ValueError(
             f"Invalid model_profile {value!r}: must match {_PROFILE_NAME_RE.pattern}"
         )
+    return cleaned
+
+
+def validate_optional_model_name(value: str | None) -> str | None:
+    """Validate optional model identifier with the same security guards as ModelProfileSpec."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or cleaned.startswith("-")
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+    ):
+        raise ValueError(
+            f"Invalid model identifier {value!r}: must be non-empty without spaces, "
+            "leading '-', or control characters"
+        )
+    if _LIKELY_RAW_SECRET_RE.match(cleaned):
+        raise ValueError("Refusing to store a raw secret token as a model name")
     return cleaned
 
 
@@ -1039,6 +1064,7 @@ class AgentStep(BaseModel):
     id: str
     ref: FlowRef
     harness: str | None = None
+    model: str | None = None
     model_profile: str | None = None
     fallback_harnesses: list[str] = Field(default_factory=list)
     write_scopes: list[str] = Field(default_factory=list)
@@ -1053,6 +1079,11 @@ class AgentStep(BaseModel):
     @classmethod
     def _validate_harness(cls, v: str | None) -> str | None:
         return _validate_optional_harness(v, "step harness")
+
+    @field_validator("model")
+    @classmethod
+    def _validate_model(cls, v: str | None) -> str | None:
+        return validate_optional_model_name(v)
 
     @field_validator("model_profile")
     @classmethod
@@ -1085,6 +1116,7 @@ class WorkflowStep(BaseModel):
     id: str
     ref: FlowRef
     harness: str | None = None
+    model: str | None = None
     model_profile: str | None = None
     fallback_harnesses: list[str] = Field(default_factory=list)
     write_scopes: list[str] = Field(default_factory=list)
@@ -1099,6 +1131,11 @@ class WorkflowStep(BaseModel):
     @classmethod
     def _validate_harness(cls, v: str | None) -> str | None:
         return _validate_optional_harness(v, "step harness")
+
+    @field_validator("model")
+    @classmethod
+    def _validate_model(cls, v: str | None) -> str | None:
+        return validate_optional_model_name(v)
 
     @field_validator("model_profile")
     @classmethod
@@ -1283,8 +1320,16 @@ class FlowDocument(BaseModel):
         default_factory=lambda: ["claude", "agy", "codex", "dsh", "opencode"],
         min_length=1,
     )
+    execution_mode: ExecutionMode = "auto"
     steps: list[FlowStep] = Field(min_length=1)
     hooks: list[HookSpec] = Field(default_factory=list)
+
+    @field_validator("execution_mode", mode="before")
+    @classmethod
+    def _normalize_execution_mode(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
 
     @field_validator("agpkg_flow")
     @classmethod

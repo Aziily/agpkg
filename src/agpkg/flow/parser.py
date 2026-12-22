@@ -34,7 +34,7 @@ from agpkg.lineage import RegistryEntry, list_registry
 from agpkg.schema import HarnessName
 
 _FRONTMATTER_ALLOWED_KEYS = frozenset(
-    {"agpkg_flow", "name", "provenance", "description", "harnesses"}
+    {"agpkg_flow", "name", "provenance", "description", "harnesses", "execution_mode"}
 )
 _NUMBERED_ITEM_RE = re.compile(r"^(\d+)\.\s+(.*)$")
 _BULLET_ITEM_RE = re.compile(r"^[-*]\s+(.*)$")
@@ -63,6 +63,7 @@ _STEP_ATTR_KEYS = frozenset(
     {
         "when",
         "harness",
+        "model",
         "profile",
         "model_profile",
         "fallback",
@@ -449,6 +450,7 @@ def _extract_step_attrs(text: str) -> tuple[str, dict[str, Any]]:
     step_canonical_map = {
         "when": "when",
         "harness": "harness",
+        "model": "model",
         "profile": "model_profile",
         "model_profile": "model_profile",
         "fallback": "fallback_harnesses",
@@ -516,6 +518,8 @@ def _extract_step_attrs(text: str) -> tuple[str, dict[str, Any]]:
                 attrs["when"] = parse_condition(val)
             elif key == "harness":
                 attrs["harness"] = val
+            elif key == "model":
+                attrs["model"] = val
             elif key in ("profile", "model_profile"):
                 attrs["model_profile"] = val
             elif key in ("fallback", "fallback_harnesses"):
@@ -909,7 +913,7 @@ def _parse_step_block(
         if not ref_expr:
             raise RecipeValidationError(f"Missing step reference at line {line_no}: {stripped!r}")
         refs = _parse_refs_chain(ref_expr, resolve_recipes=resolve_recipes, registry=registry)
-        routing_keys = ("harness", "model_profile", "fallback_harnesses", "write_scopes")
+        routing_keys = ("harness", "model", "model_profile", "fallback_harnesses", "write_scopes")
         extra_routing = any(k in step_attrs for k in routing_keys)
 
         try:
@@ -921,6 +925,7 @@ def _parse_step_block(
                             id=step_id,
                             ref=ref,
                             harness=step_attrs.get("harness"),
+                            model=step_attrs.get("model"),
                             model_profile=step_attrs.get("model_profile"),
                             fallback_harnesses=step_attrs.get("fallback_harnesses", []),
                             write_scopes=step_attrs.get("write_scopes", []),
@@ -933,6 +938,7 @@ def _parse_step_block(
                             id=step_id,
                             ref=ref,
                             harness=step_attrs.get("harness"),
+                            model=step_attrs.get("model"),
                             model_profile=step_attrs.get("model_profile"),
                             fallback_harnesses=step_attrs.get("fallback_harnesses", []),
                             write_scopes=step_attrs.get("write_scopes", []),
@@ -1151,6 +1157,7 @@ def parse_flow_md(
     agpkg_flow = frontmatter.get("agpkg_flow", FLOW_SCHEMA_VERSION)
     harnesses_raw = frontmatter.get("harnesses", list(VALID_HARNESSES))
     harnesses: list[HarnessName] = harnesses_raw  # validated by Pydantic
+    execution_mode = frontmatter.get("execution_mode", "auto")
 
     try:
         return FlowDocument(
@@ -1159,6 +1166,7 @@ def parse_flow_md(
             description=description,
             provenance=provenance,
             harnesses=harnesses,
+            execution_mode=execution_mode,
             steps=steps,
             hooks=hooks,
         )
@@ -1277,6 +1285,10 @@ def _format_step_lines(
         if isinstance(step, (AgentStep, WorkflowStep)):
             if step.harness:
                 attrs.append(f"harness: {step.harness}")
+            if step.model:
+                needs_span = any(ch in step.model for ch in ("(", ")", ",", "`", "[", "]"))
+                model_tok = _format_code_span(step.model) if needs_span else step.model
+                attrs.append(f"model: {model_tok}")
             if step.model_profile:
                 attrs.append(f"profile: {step.model_profile}")
             if step.fallback_harnesses:
@@ -1307,10 +1319,14 @@ def format_flow_md(
         f"name: {doc.name}",
         f"provenance: {doc.provenance}",
         f"harnesses: [{harnesses_str}]",
+    ]
+    if doc.execution_mode != "auto":
+        lines.append(f"execution_mode: {doc.execution_mode}")
+    lines.extend([
         "---",
         "",
         f"# {doc.name}",
-    ]
+    ])
 
     if doc.description:
         lines.append("")

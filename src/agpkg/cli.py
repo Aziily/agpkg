@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import inspect
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -121,6 +123,9 @@ load_recipe = _lazy_callable("agpkg.schema", "load_recipe")
 parse_agent_coord = _lazy_callable("agpkg.schema", "parse_agent_coord")
 wrap_repository = _lazy_callable("agpkg.wrap", "wrap_repository")
 dispatch_subagent = _lazy_callable("agpkg.dispatch", "dispatch_subagent")
+auto_isolate_local_harnesses = _lazy_callable(
+    "agpkg.harnesses", "auto_isolate_local_harnesses"
+)
 get_custom_harness = _lazy_callable("agpkg.harnesses", "get_custom_harness")
 get_isolated_harness_bin_dir = _lazy_callable(
     "agpkg.harnesses", "get_isolated_harness_bin_dir"
@@ -129,11 +134,13 @@ get_isolated_harness_dir = _lazy_callable("agpkg.harnesses", "get_isolated_harne
 get_isolated_harness_home_dir = _lazy_callable(
     "agpkg.harnesses", "get_isolated_harness_home_dir"
 )
+has_likely_raw_secret = _lazy_callable("agpkg.harnesses", "has_likely_raw_secret")
 list_all_harnesses = _lazy_callable("agpkg.harnesses", "list_all_harnesses")
 provision_isolated_harness = _lazy_callable("agpkg.harnesses", "provision_isolated_harness")
 register_custom_harness = _lazy_callable("agpkg.harnesses", "register_custom_harness")
 remove_custom_harness = _lazy_callable("agpkg.harnesses", "remove_custom_harness")
 test_custom_harness = _lazy_callable("agpkg.harnesses", "test_custom_harness")
+validate_model_identifier = _lazy_callable("agpkg.harnesses", "validate_model_identifier")
 cancel_run = _lazy_callable("agpkg.run_control", "cancel_run")
 list_runs = _lazy_callable("agpkg.run_control", "list_runs")
 read_run_events = _lazy_callable("agpkg.run_control", "read_run_events")
@@ -2700,6 +2707,137 @@ def flow_format_cmd(
         typer.echo(formatted, nl=False)
 
 
+_VALID_FLOW_LANGS: frozenset[str] = frozenset({"zh", "en"})
+_VALID_EXECUTION_MODES: frozenset[str] = frozenset({"auto", "cross-harness", "native-subagent"})
+_CATALOG_FORBIDDEN_KEY_RE = re.compile(
+    r"(?i)(?:key|token|secret|password|passwd|auth|credential)"
+)
+_MAX_CATALOG_JSON_BYTES = 2 * 1024 * 1024
+
+
+def _normalize_flow_lang(lang: str) -> Literal["zh", "en"]:
+    cleaned = (lang or "zh").strip().lower()
+    if cleaned not in _VALID_FLOW_LANGS:
+        raise RecipeValidationError("Unsupported --lang value; expected 'zh' or 'en'.")
+    return cleaned  # type: ignore[return-value]
+
+
+def _normalize_execution_mode(mode: str | None) -> str | None:
+    if mode is None:
+        return None
+    cleaned = mode.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned not in _VALID_EXECUTION_MODES:
+        allowed = ", ".join(sorted(_VALID_EXECUTION_MODES))
+        raise RecipeValidationError(
+            f"Unsupported --execution-mode value; expected one of: {allowed}"
+        )
+    return cleaned
+
+
+def _validate_catalog_value(val: Any) -> Any:
+    if isinstance(val, str):
+        if has_likely_raw_secret(val) or redact_secrets(val) != val:
+            raise RecipeValidationError(
+                "Refusing secret-like value inside --catalog-json; catalog must be non-secret."
+            )
+        return val
+    if isinstance(val, list):
+        return [_validate_catalog_value(item) for item in val]
+    if isinstance(val, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in val.items():
+            key_str = str(k)
+            if _CATALOG_FORBIDDEN_KEY_RE.search(key_str):
+                raise RecipeValidationError(
+                    f"Refusing sensitive key {key_str!r} inside --catalog-json."
+                )
+            cleaned[key_str] = _validate_catalog_value(v)
+        return cleaned
+    if val is None or isinstance(val, (bool, int, float)):
+        return val
+    raise RecipeValidationError("Unsupported value type inside --catalog-json.")
+
+
+def _load_catalog_json(catalog_path: Path | None) -> dict[str, Any] | None:
+    if catalog_path is None:
+        return None
+    raw_path = catalog_path.expanduser()
+    cur = Path("/") if raw_path.is_absolute() else Path(".")
+    for part in raw_path.parts:
+        if part in ("", "/"):
+            continue
+        cur = cur / part
+        if str(cur) not in ("/var", "/tmp", "/etc") and cur.is_symlink():
+            raise RecipeValidationError(
+                f"Refusing symlinked --catalog-json path component: {cur}"
+            )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(raw_path, flags)
+    except OSError as exc:
+        raise RecipeValidationError(f"Failed to open --catalog-json {raw_path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise RecipeValidationError(f"--catalog-json must be a regular file: {raw_path}")
+        if st.st_size > _MAX_CATALOG_JSON_BYTES:
+            raise RecipeValidationError(
+                f"--catalog-json exceeds max size ({_MAX_CATALOG_JSON_BYTES} bytes)"
+            )
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            data = json.loads(fh.read())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RecipeValidationError(f"Failed to read --catalog-json {raw_path}: {exc}") from exc
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    if not isinstance(data, dict):
+        raise RecipeValidationError("--catalog-json root must be a JSON object.")
+    sanitized: dict[str, Any] = {}
+    for section in ("harnesses", "models", "profiles"):
+        if section in data and data[section] is not None:
+            sec_val = data[section]
+            if not isinstance(sec_val, list):
+                raise RecipeValidationError(
+                    f"--catalog-json section {section!r} must be a JSON array."
+                )
+            sanitized[section] = _validate_catalog_value(sec_val)
+        else:
+            sanitized[section] = []
+    return sanitized
+
+
+def _call_with_supported_kwargs(
+    fn: Any,
+    *args: Any,
+    required_kwargs: dict[str, Any] | None = None,
+    optional_kwargs: dict[str, Any] | None = None,
+) -> Any:
+    """Invoke `fn` forwarding `optional_kwargs` whenever accepted by the target signature."""
+    kwargs = dict(required_kwargs or {})
+    if optional_kwargs:
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            accepts_varkw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if accepts_varkw:
+                kwargs.update(optional_kwargs)
+            else:
+                for k, v in optional_kwargs.items():
+                    if k in params:
+                        kwargs[k] = v
+        except (TypeError, ValueError):
+            kwargs.update(optional_kwargs)
+    return fn(*args, **kwargs)
+
+
 @flow_app.command("render")
 def flow_render_cmd(
     flow_file: Annotated[
@@ -2714,9 +2852,19 @@ def flow_render_cmd(
         Path | None,
         typer.Option("--recipes-dir", help="Optional override for recipes/ root directory."),
     ] = None,
+    lang: str = typer.Option("zh", "--lang", help="Flow Studio UI language: zh | en."),
+    catalog_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--catalog-json",
+            help="Optional non-secret JSON catalog {harnesses, models, profiles}.",
+        ),
+    ] = None,
 ) -> None:
     """Render a FLOW.md document to an interactive, self-contained offline HTML Studio."""
     try:
+        lang_norm = _normalize_flow_lang(lang)
+        runtime_catalog = _load_catalog_json(catalog_json)
         registry = list_registry(recipes_dir=recipes_dir)
         doc = load_flow_md(
             flow_file,
@@ -2724,11 +2872,16 @@ def flow_render_cmd(
             recipes_dir=recipes_dir,
             registry=registry,
         )
-        html_text = compile_flow_html(
+        compile_fn = (
+            importlib.import_module("agpkg.flow.html_compiler").compile_flow_html
+            if compile_flow_html.__name__ == "_wrapper"
+            else compile_flow_html
+        )
+        html_text = _call_with_supported_kwargs(
+            compile_fn,
             doc,
-            title=title,
-            recipes_dir=recipes_dir,
-            registry=registry,
+            required_kwargs={"title": title, "recipes_dir": recipes_dir, "registry": registry},
+            optional_kwargs={"lang": lang_norm, "runtime_catalog": runtime_catalog},
         )
         if output is not None:
             if output.is_symlink():
@@ -2865,10 +3018,20 @@ def flow_sync_cmd(
         Path | None,
         typer.Option("--recipes-dir", help="Optional override for recipes/ root directory."),
     ] = None,
+    lang: str = typer.Option("zh", "--lang", help="Flow Studio UI language: zh | en."),
+    catalog_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--catalog-json",
+            help="Optional non-secret JSON catalog {harnesses, models, profiles}.",
+        ),
+    ] = None,
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
 ) -> None:
     """Initialize & bidirectionally sync custom/markdown/*.flow.md <-> custom/webui/*.html."""
     try:
+        lang_norm = _normalize_flow_lang(lang)
+        runtime_catalog = _load_catalog_json(catalog_json)
         raw_target = target.expanduser()
         if raw_target.is_symlink():
             raise RecipeValidationError(f"Refusing symlinked flow workspace target: {raw_target}")
@@ -2878,11 +3041,20 @@ def flow_sync_cmd(
                 f"Refusing symlinked flow workspace root: {raw_target / '.agpkg'}"
             )
         ws_root = get_flow_workspace_dir(resolved_target)
-        result = sync_flow_workspace(
+        sync_fn = (
+            importlib.import_module("agpkg.flow.workspace").sync_flow_workspace
+            if sync_flow_workspace.__name__ == "_wrapper"
+            else sync_flow_workspace
+        )
+        result = _call_with_supported_kwargs(
+            sync_fn,
             ws_root,
-            direction=direction.strip().lower(),
-            with_example=with_example,
-            recipes_dir=recipes_dir,
+            required_kwargs={
+                "direction": direction.strip().lower(),
+                "with_example": with_example,
+                "recipes_dir": recipes_dir,
+            },
+            optional_kwargs={"lang": lang_norm, "runtime_catalog": runtime_catalog},
         )
     except AgpkgError as exc:
         _handle_error(exc, json_output=json_output)
@@ -2954,23 +3126,47 @@ def flow_run_cmd(
         Path | None,
         typer.Option("--recipes-dir", help="Optional override for recipes/ root directory."),
     ] = None,
+    execution_mode: str | None = typer.Option(
+        None,
+        "--execution-mode",
+        help="Execution mode override: auto | cross-harness | native-subagent.",
+    ),
+    model: str | None = typer.Option(
+        None,
+        "--model",
+        help="Optional model identifier override for workflow steps.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
 ) -> None:
     """Execute (or dry-run) a composable FLOW.md workflow inside one isolated git worktree."""
     try:
-        result = execute_flow(
+        mode_norm = _normalize_execution_mode(execution_mode)
+        clean_model = validate_model_identifier(model, field_name="--model")
+        exec_fn = (
+            importlib.import_module("agpkg.flow.runtime").execute_flow
+            if execute_flow.__name__ == "_wrapper"
+            else execute_flow
+        )
+        result = _call_with_supported_kwargs(
+            exec_fn,
             flow_file,
-            target_root=target,
-            task=task,
-            harness=harness,
-            model_profile=model_profile,
-            sandbox=sandbox,
-            auto_env=auto_env,
-            keep_workspace=keep_workspace,
-            timeout_s=timeout,
-            dry_run=dry_run,
-            run_id=run_id,
-            recipes_dir=recipes_dir,
+            required_kwargs={
+                "target_root": target,
+                "task": task,
+                "harness": harness,
+                "model_profile": model_profile,
+                "sandbox": sandbox,
+                "auto_env": auto_env,
+                "keep_workspace": keep_workspace,
+                "timeout_s": timeout,
+                "dry_run": dry_run,
+                "run_id": run_id,
+                "recipes_dir": recipes_dir,
+            },
+            optional_kwargs={
+                "execution_mode": mode_norm,
+                "model_override": clean_model,
+            },
         )
     except AgpkgError as exc:
         _handle_error(exc, json_output=json_output)
@@ -2988,11 +3184,17 @@ def flow_run_cmd(
             f"gates={len(result['gates'])}, hooks={len(result['hooks'])}"
         )
     else:
-        status = "PASS" if result["ok"] else "FAIL"
+        status = (
+            "NATIVE_SUBAGENT_FALLBACK"
+            if result.get("status") == "NATIVE_SUBAGENT_FALLBACK"
+            else ("PASS" if result["ok"] else "FAIL")
+        )
         typer.echo(
-            f"[{status}] flow_run={result['flow_run_id']} ({result['name']}, "
-            f"checkpoints={len(result['checkpoints'])}, rollbacks={len(result['rollbacks'])}, "
-            f"hooks_fired={len(result['hook_events'])}, duration={result['duration_s']}s)"
+            f"[{status}] flow_run={result.get('flow_run_id', '-')} ({result['name']}, "
+            f"checkpoints={len(result.get('checkpoints') or [])}, "
+            f"rollbacks={len(result.get('rollbacks') or [])}, "
+            f"hooks_fired={len(result.get('hook_events') or [])}, "
+            f"duration={result.get('duration_s', 0)}s)"
         )
         if not result["ok"] and result.get("halt_reason"):
             typer.echo(f"[HALT] {result['halt_reason']}", err=True)
@@ -3196,7 +3398,10 @@ def harness_register_cmd(
 
 @harness_app.command("isolate")
 def harness_isolate_cmd(
-    name: str = typer.Argument(..., help="Isolated custom harness name (e.g. dsh-local)."),
+    name: Annotated[
+        str | None,
+        typer.Argument(help="Isolated custom harness name (omit when passing --all)."),
+    ] = None,
     from_base: str = typer.Option(
         "custom",
         "--from",
@@ -3210,12 +3415,35 @@ def harness_isolate_cmd(
     ),
     description: str = typer.Option("", "--description", help="Human description."),
     force: bool = typer.Option(False, "--force", help="Overwrite if already registered."),
+    all_harnesses: bool = typer.Option(
+        False,
+        "--all",
+        help="Auto-detect and provision isolated 0700 harnesses for all available local CLIs.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
 ) -> None:
-    """Provision a 0700 local isolated harness under $AGPKG_HOME/harnesses/<name>/{bin,home}."""
+    """Provision 0700 local isolated harness(es) under $AGPKG_HOME/harnesses/<name>/{bin,home}."""
     try:
+        if all_harnesses:
+            if name is not None and name.strip():
+                raise RecipeValidationError("Pass either a harness name or --all, not both.")
+            auto_payload = auto_isolate_local_harnesses(mode=mode, force=force)
+            if json_output:
+                _emit_json(auto_payload)
+            else:
+                iso_str = ",".join(auto_payload["isolated"]) or "-"
+                skip_str = ",".join(auto_payload["skipped_existing"]) or "-"
+                miss_str = ",".join(auto_payload["missing"]) or "-"
+                typer.echo(
+                    f"[AUTO-ISOLATED] isolated={iso_str} skipped={skip_str} missing={miss_str}"
+                )
+            return
+
+        cleaned_name = (name or "").strip()
+        if not cleaned_name:
+            raise RecipeValidationError("Provide a harness name or pass --all.")
         spec = provision_isolated_harness(
-            name,
+            cleaned_name,
             base_harness=from_base.strip().lower(),
             binary=binary,
             isolation_mode=mode,
@@ -3322,6 +3550,9 @@ def dispatch_cmd(
         help="Use ro-snapshot (default) or isolated git-worktree.",
     ),
     profile: str = typer.Option("default", "--profile", "--model-profile", help="Model profile."),
+    model: str | None = typer.Option(
+        None, "--model", help="Optional explicit model identifier override."
+    ),
     protect: Annotated[
         list[str] | None,
         typer.Option("--protect", help="Hash-protected path/glob (repeatable)."),
@@ -3344,6 +3575,7 @@ def dispatch_cmd(
             harness=harness,
             readonly=is_readonly,
             model_profile=profile,
+            model_override=model,
             protect_globs=list(protect or []),
             verify_command=verify_cmd,
             timeout_s=timeout,

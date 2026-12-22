@@ -28,7 +28,7 @@ from pydantic import (
     model_validator,
 )
 
-from agpkg.errors import AgpkgError
+from agpkg.errors import AgpkgError, RecipeValidationError
 from agpkg.paths import (
     atomic_write_private_text,
     dedupe_preserve_order,
@@ -188,6 +188,32 @@ def _check_sensitive_header_arg(val: str, *, field_name: str) -> None:
             f"Refusing opaque credential literal in {field_name} header {hdr_name!r}; "
             "reference an env var like $MY_TOKEN via auth_env_vars instead."
         )
+
+
+def validate_model_identifier(
+    value: str | None,
+    *,
+    field_name: str = "model",
+) -> str | None:
+    """Validate optional model ID (rejects spaces, leading '-', control chars, secrets)."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if (
+        cleaned.startswith("-")
+        or any(ch.isspace() for ch in cleaned)
+        or _has_control_or_newline(cleaned)
+    ):
+        raise RecipeValidationError(
+            f"Invalid {field_name}: must be non-empty without spaces, leading '-', or control chars"
+        )
+    if has_likely_raw_secret(cleaned):
+        raise RecipeValidationError(
+            f"Refusing to persist or forward a raw secret token inside {field_name}"
+        )
+    return cleaned
 
 
 def _validate_placeholders(text: str, allowed: frozenset[str], *, field_name: str) -> None:
@@ -415,20 +441,11 @@ class CustomHarnessSpec(BaseModel):
     @field_validator("fast_model", "balanced_model", "strong_model")
     @classmethod
     def _validate_optional_model(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not cleaned:
-            return ""
-        if (
-            cleaned.startswith("-")
-            or any(ch.isspace() for ch in cleaned)
-            or _has_control_or_newline(cleaned)
-        ):
-            raise ValueError(
-                "Invalid model identifier: must not contain spaces, leading '-', or control chars"
-            )
-        if has_likely_raw_secret(cleaned):
-            raise ValueError("Refusing to store a raw secret token as a model name")
-        return cleaned
+        try:
+            validated = validate_model_identifier(v, field_name="model identifier")
+        except RecipeValidationError as exc:
+            raise ValueError(str(exc)) from exc
+        return validated or ""
 
     @model_validator(mode="after")
     def _validate_effective_argvs(self) -> CustomHarnessSpec:
@@ -1095,6 +1112,122 @@ def provision_isolated_harness(
         "description": description or f"Isolated local harness ({base_key}, {isolation_mode})",
     }
     return register_custom_harness(spec_payload, force=force, agpkg_home=agpkg_home)
+
+
+def auto_isolate_local_harnesses(
+    agpkg_home: Path | None = None,
+    *,
+    mode: Literal["persistent-local", "ephemeral-run"] = "persistent-local",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Detect trusted built-in harnesses and idempotently provision 0700 `<name>-local` envs."""
+    if mode not in ("persistent-local", "ephemeral-run"):
+        raise AgpkgError(
+            f"Unsupported isolation_mode {mode!r}; expected 'persistent-local' or 'ephemeral-run'."
+        )
+
+    from agpkg.quickstart import ALL_HARNESSES, detect_installed_harnesses
+
+    resolved_home = ensure_agpkg_layout(agpkg_home)
+    root_dir = _ensure_private_dir(get_harnesses_root_dir(resolved_home))
+    detected = detect_installed_harnesses(
+        workspace_root=None,
+        agpkg_home=resolved_home,
+        trust_workspace_bins=False,
+    )
+
+    isolated: list[str] = []
+    skipped_existing: list[str] = []
+    missing: list[str] = []
+    entries: list[dict[str, Any]] = []
+
+    for base_name in ALL_HARNESSES:
+        local_name = f"{base_name}-local"
+        probe = detected.get(base_name) or {}
+        existing = get_custom_harness(local_name, agpkg_home=resolved_home)
+        if existing is not None and not force:
+            h_dir = _ensure_private_dir(
+                get_isolated_harness_dir(local_name, resolved_home), root=root_dir
+            )
+            _ensure_private_dir(h_dir / "bin", root=root_dir)
+            _ensure_private_dir(h_dir / "home", root=root_dir)
+            skipped_existing.append(local_name)
+            entries.append(
+                {
+                    "harness": local_name,
+                    "base_harness": base_name,
+                    "status": "skipped_existing",
+                    "isolation_mode": existing.isolation_mode,
+                    "binary": existing.binary,
+                    "harness_dir": str(h_dir),
+                    "home_dir": str(h_dir / "home"),
+                }
+            )
+            continue
+
+        raw_bin = str(probe.get("binary") or "").strip()
+        if not bool(probe.get("available")) or not raw_bin:
+            missing.append(base_name)
+            entries.append(
+                {
+                    "harness": local_name,
+                    "base_harness": base_name,
+                    "status": "missing",
+                    "isolation_mode": mode,
+                    "binary": None,
+                }
+            )
+            continue
+
+        bin_path = Path(raw_bin)
+        if not is_trusted_executable_path(
+            bin_path,
+            agpkg_home=resolved_home,
+            trust_workspace_bins=False,
+        ):
+            missing.append(base_name)
+            entries.append(
+                {
+                    "harness": local_name,
+                    "base_harness": base_name,
+                    "status": "missing",
+                    "isolation_mode": mode,
+                    "binary": None,
+                }
+            )
+            continue
+
+        spec = provision_isolated_harness(
+            local_name,
+            base_harness=base_name,
+            binary=str(bin_path.resolve()),
+            isolation_mode=mode,
+            force=force,
+            agpkg_home=resolved_home,
+        )
+        h_dir = get_isolated_harness_dir(spec.name, resolved_home)
+        isolated.append(spec.name)
+        entries.append(
+            {
+                "harness": spec.name,
+                "base_harness": base_name,
+                "status": "isolated",
+                "isolation_mode": spec.isolation_mode,
+                "binary": spec.binary,
+                "harness_dir": str(h_dir),
+                "home_dir": str(h_dir / "home"),
+            }
+        )
+
+    return {
+        "ok": True,
+        "agpkg_home": str(resolved_home),
+        "mode": mode,
+        "isolated": isolated,
+        "skipped_existing": skipped_existing,
+        "missing": missing,
+        "entries": entries,
+    }
 
 
 def list_all_harnesses(

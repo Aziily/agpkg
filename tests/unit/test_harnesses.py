@@ -835,3 +835,57 @@ def test_security_v2_endpoint_lockdown_argv_pairs_diagnostics_and_dsh_patch(
     create_mock_harness_script(outside_anc / "bin" / "sub" / "tool", version_stdout="evil")
     resolved_rel_anc, _ = resolve_custom_harness_binary(rel_anc_spec, agpkg_home=agpkg_home)
     assert resolved_rel_anc is None
+
+
+def test_auto_isolate_local_harnesses_and_model_identifier_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from agpkg.errors import RecipeValidationError
+    from agpkg.harnesses import (
+        auto_isolate_local_harnesses,
+        validate_model_identifier,
+    )
+
+    agpkg_home = tmp_path / "agpkg-home"
+    trusted_bin = tmp_path / "trusted-global-bin"
+    untrusted_cwd = tmp_path / "untrusted-cwd"
+    trusted_bin.mkdir(parents=True)
+    untrusted_cwd.mkdir(parents=True)
+
+    create_mock_harness_script(trusted_bin / "claude", version_stdout="claude 1.0")
+    create_mock_harness_script(trusted_bin / "dsh", version_stdout="dsh 1.0")
+    # Untrusted CWD/workspace binary must NOT be auto-isolated.
+    create_mock_harness_script(untrusted_cwd / "codex", version_stdout="evil 1.0")
+
+    monkeypatch.chdir(untrusted_cwd)
+    monkeypatch.setenv("HOME", str(tmp_path / "clean-home"))
+    monkeypatch.setenv("PATH", f"{trusted_bin}{os.pathsep}{untrusted_cwd}")
+
+    first = auto_isolate_local_harnesses(agpkg_home=agpkg_home, mode="persistent-local")
+    assert first["ok"] is True
+    assert first["isolated"] == ["claude-local", "dsh-local"]
+    assert first["skipped_existing"] == []
+    assert set(first["missing"]) == {"agy", "codex", "opencode"}
+
+    for iso_name in ("claude-local", "dsh-local"):
+        h_dir = get_isolated_harness_dir(iso_name, agpkg_home)
+        home_dir = get_isolated_harness_home_dir(iso_name, agpkg_home)
+        bin_dir = get_isolated_harness_bin_dir(iso_name, agpkg_home)
+        for dir_p in (h_dir, home_dir, bin_dir):
+            assert dir_p.is_dir()
+            assert stat.S_IMODE(dir_p.stat().st_mode) == 0o700
+
+    # Idempotent second call skips already-isolated harnesses cleanly.
+    second = auto_isolate_local_harnesses(agpkg_home=agpkg_home, mode="persistent-local")
+    assert second["isolated"] == []
+    assert second["skipped_existing"] == ["claude-local", "dsh-local"]
+    assert set(second["missing"]) == {"agy", "codex", "opencode"}
+
+    assert validate_model_identifier("deepseek-v4-pro") == "deepseek-v4-pro"
+    assert validate_model_identifier("  ") is None
+    for bad in ("--bad-flag", "has space", "bad\nline", "sk-secret1234567890"):
+        with pytest.raises(RecipeValidationError):
+            validate_model_identifier(bad)

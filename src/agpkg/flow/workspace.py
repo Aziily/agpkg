@@ -243,6 +243,8 @@ def build_builtin_catalog(
     recipes_dir: Path | None = None,
     agpkg_home: Path | None = None,
     registry: list[RegistryEntry] | None = None,
+    lang: str = "zh",
+    runtime_catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build deterministic `built-in/index.json` metadata for the 6 upstream specialist agents."""
     entries = (
@@ -356,6 +358,8 @@ def init_flow_workspace(
     recipes_dir: Path | None = None,
     agpkg_home: Path | None = None,
     registry: list[RegistryEntry] | None = None,
+    lang: str = "zh",
+    runtime_catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Initialize fixed flow registry workspace (`built-in/` + `custom/{markdown,webui}/`)."""
     ws_root = _validate_workspace_root(root)
@@ -495,6 +499,8 @@ def _compile_md_to_html(
     recipes_dir: Path | None,
     agpkg_home: Path | None,
     registry: list[RegistryEntry] | None,
+    lang: str = "zh",
+    runtime_catalog: dict[str, Any] | None = None,
 ) -> str:
     doc = load_flow_md(
         md_path,
@@ -505,6 +511,8 @@ def _compile_md_to_html(
     )
     html_text = compile_flow_html(
         doc,
+        lang=lang,
+        runtime_catalog=runtime_catalog,
         recipes_dir=recipes_dir,
         agpkg_home=agpkg_home,
         registry=registry,
@@ -534,6 +542,8 @@ def sync_flow_workspace(
     recipes_dir: Path | None = None,
     agpkg_home: Path | None = None,
     registry: list[RegistryEntry] | None = None,
+    lang: str = "zh",
+    runtime_catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Synchronize `custom/markdown/*.flow.md` <-> `custom/webui/*.html` deterministically.
 
@@ -648,6 +658,8 @@ def sync_flow_workspace(
                     recipes_dir=recipes_dir,
                     agpkg_home=agpkg_home,
                     registry=resolved_registry,
+                    lang=lang,
+                    runtime_catalog=runtime_catalog,
                 )
                 state_flows[stem] = {"md_sha256": md_sha, "html_sha256": new_html_sha}
                 action = "md-to-html"
@@ -677,6 +689,8 @@ def sync_flow_workspace(
                     recipes_dir=recipes_dir,
                     agpkg_home=agpkg_home,
                     registry=resolved_registry,
+                    lang=lang,
+                    runtime_catalog=runtime_catalog,
                 )
                 state_flows[stem] = {"md_sha256": md_sha, "html_sha256": new_html_sha}
                 action = "md-to-html"
@@ -699,6 +713,8 @@ def sync_flow_workspace(
                             recipes_dir=recipes_dir,
                             agpkg_home=agpkg_home,
                             registry=resolved_registry,
+                            lang=lang,
+                            runtime_catalog=runtime_catalog,
                         )
                         state_flows[stem] = {"md_sha256": md_sha, "html_sha256": new_html_sha}
                         action = "md-to-html"
@@ -745,6 +761,8 @@ def sync_flow_workspace(
                                 recipes_dir=recipes_dir,
                                 agpkg_home=agpkg_home,
                                 registry=resolved_registry,
+                                lang=lang,
+                                runtime_catalog=runtime_catalog,
                             )
                             state_flows[stem] = {"md_sha256": md_sha, "html_sha256": new_html_sha}
                             action = "md-to-html"
@@ -809,6 +827,8 @@ def auto_sync_flow_file_if_workspace(
     recipes_dir: Path | None = None,
     agpkg_home: Path | None = None,
     registry: list[RegistryEntry] | None = None,
+    lang: str = "zh",
+    runtime_catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Auto-sync a single flow if `flow_file` lives inside `<ws>/custom/markdown/*.flow.md`."""
     raw = Path(flow_file).expanduser()
@@ -852,4 +872,6 @@ def auto_sync_flow_file_if_workspace(
         recipes_dir=recipes_dir,
         agpkg_home=agpkg_home,
         registry=registry,
+        lang=lang,
+        runtime_catalog=runtime_catalog,
     )

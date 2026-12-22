@@ -456,3 +456,77 @@ def test_dispatch_profile_auth_precedence_rejects_secret_verify_cmd_and_parses_q
     assert exc_res["ok"] is False
     assert exc_res["status"] == "CANCELLED"
     assert exc_res["cleaned"] is True
+
+
+def test_dispatch_model_override_preserves_profile_and_rejects_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from agpkg.errors import RecipeValidationError
+    from agpkg.profiles import add_profile
+
+    agpkg_home = tmp_path / "agpkg-home"
+    add_profile(
+        "magpie-mock",
+        provider="openai-compatible",
+        base_url="https://api.example.test/v1",
+        api_key_env="MAGPIE_API_KEY",
+        fast_model="m-fast",
+        balanced_model="m-bal",
+        strong_model="m-strong",
+        agpkg_home=agpkg_home,
+    )
+    monkeypatch.setenv("MAGPIE_API_KEY", "sk-magpie-test-secret-111111")
+    repo_dir = tmp_path / "repo-override"
+    init_git_repo(repo_dir, {"README.md": "hi\n"})
+
+    mock_bin = tmp_path / "bin" / "override-agent"
+    mock_bin.parent.mkdir(parents=True, exist_ok=True)
+    mock_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "idx = sys.argv.index('--model') + 1 if '--model' in sys.argv else -1\n"
+        "seen_model = sys.argv[idx] if idx > 0 else ''\n"
+        "print(json.dumps({'result': json.dumps({\n"
+        "  'seen_model': seen_model,\n"
+        "  'base_url': os.environ.get('OPENAI_BASE_URL', ''),\n"
+        "  'has_key': bool(os.environ.get('MAGPIE_API_KEY')),\n"
+        "})}))\n",
+        encoding="utf-8",
+    )
+    mock_bin.chmod(0o755)
+    register_mock_custom_harness(
+        name="override-agent",
+        binary=mock_bin,
+        agpkg_home=agpkg_home,
+    )
+
+    for bad_model in ("--bad", "has space", "sk-leakedtoken12345678"):
+        with pytest.raises(RecipeValidationError):
+            dispatch_subagent(
+                target_root=repo_dir,
+                task="invalid model",
+                harness="override-agent",
+                readonly=True,
+                model_profile="magpie-mock",
+                model_override=bad_model,
+                agpkg_home=agpkg_home,
+            )
+
+    res = dispatch_subagent(
+        target_root=repo_dir,
+        task="run with explicit model override",
+        harness="override-agent",
+        readonly=True,
+        model_profile="magpie-mock",
+        model_override="magpie/claude-sonnet-4-6",
+        agpkg_home=agpkg_home,
+    )
+    assert res["ok"] is True
+    assert res["resolved_model"] == "magpie/claude-sonnet-4-6"
+    seen = json.loads(res["summary"])
+    assert seen["seen_model"] == "magpie/claude-sonnet-4-6"
+    assert seen["base_url"] == "https://api.example.test/v1"
+    assert seen["has_key"] is True

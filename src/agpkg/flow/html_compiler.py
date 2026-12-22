@@ -10,6 +10,8 @@ from typing import Any
 
 from agpkg.errors import RecipeValidationError
 from agpkg.flow.schema import (
+    _LIKELY_RAW_SECRET_RE,
+    VALID_HARNESSES,
     AgentStep,
     FlowDocument,
     FlowRef,
@@ -17,10 +19,12 @@ from agpkg.flow.schema import (
     LoopStep,
     ParallelStep,
     WorkflowStep,
+    validate_optional_model_name,
 )
 
 FLOW_IR_SCRIPT_ID = "agpkg-flow-ir"
 FLOW_CATALOG_SCRIPT_ID = "agpkg-flow-catalog"
+FLOW_RUNTIME_CATALOG_SCRIPT_ID = "agpkg-flow-runtime-catalog"
 CANONICAL_DOMAIN_ORDER: tuple[str, ...] = ("plan", "build", "optimize", "verify", "research")
 _CANONICAL_DOMAIN_RANK: dict[str, int] = {
     domain: idx for idx, domain in enumerate(CANONICAL_DOMAIN_ORDER)
@@ -165,6 +169,74 @@ def _extract_ir_script_payload(html_text: str) -> str:
 def _extract_catalog_script_payload(html_text: str) -> str:
     """Extract and validate presence of the embedded read-only recipe catalog JSON payload."""
     return _extract_json_script_payload(html_text, FLOW_CATALOG_SCRIPT_ID)
+
+
+def _extract_runtime_catalog_script_payload(html_text: str) -> str:
+    """Extract the embedded runtime catalog JSON payload (harnesses, models, profiles)."""
+    return _extract_json_script_payload(html_text, FLOW_RUNTIME_CATALOG_SCRIPT_ID)
+
+
+def _normalize_ui_lang(lang: str | None) -> str:
+    raw = (lang or "zh").strip().lower()
+    if raw == "zh" or raw.startswith("zh-"):
+        return "zh"
+    if raw == "en" or raw.startswith("en-"):
+        return "en"
+    raise RecipeValidationError(
+        f"Unsupported UI language {lang!r}: expected 'zh' or 'en'"
+    )
+
+
+def _sanitize_runtime_catalog(runtime_catalog: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Sanitize runtime harnesses, models, and profile names before embedding in HTML."""
+    from agpkg.paths import sanitize_json_value
+    from agpkg.redaction import redact_secrets
+
+    src = runtime_catalog if isinstance(runtime_catalog, dict) else {}
+    harnesses: list[str] = []
+    for item in (*VALID_HARNESSES, "native-subagent", *(src.get("harnesses") or [])):
+        if not isinstance(item, str):
+            continue
+        clean = redact_secrets(item).strip().lower()
+        if (
+            not clean
+            or "[REDACTED" in clean
+            or _LIKELY_RAW_SECRET_RE.match(clean)
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in clean)
+            or clean.startswith("-")
+        ):
+            continue
+        if clean not in harnesses:
+            harnesses.append(clean)
+
+    models: list[str] = []
+    for item in src.get("models") or []:
+        if not isinstance(item, str):
+            continue
+        try:
+            clean_m = validate_optional_model_name(redact_secrets(item))
+        except ValueError:
+            continue
+        if clean_m and "[REDACTED" not in clean_m and clean_m not in models:
+            models.append(clean_m)
+
+    profiles: list[str] = []
+    for item in src.get("profiles") or []:
+        if not isinstance(item, str):
+            continue
+        clean_p = redact_secrets(item).strip()
+        if (
+            not clean_p
+            or "[REDACTED" in clean_p
+            or _LIKELY_RAW_SECRET_RE.match(clean_p)
+            or clean_p.startswith("-")
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in clean_p)
+        ):
+            continue
+        if clean_p not in profiles:
+            profiles.append(clean_p)
+
+    return sanitize_json_value({"harnesses": harnesses, "models": models, "profiles": profiles})
 
 
 def _collect_provenance_kinds(doc: FlowDocument) -> list[str]:
@@ -409,7 +481,7 @@ code, pre, .mono {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  max-width: calc(100vw - 240px);
+  max-width: min(260px, calc(100vw - 380px));
 }
 .title-dot {
   width: 7px;
@@ -467,6 +539,24 @@ body.drawer-open .pill-actions {
   width: 28px;
   padding: 0;
   justify-content: center;
+}
+.pill-btn.lang-btn {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 8px;
+}
+.pill-btn.mode-btn {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 9px;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-btn.compact {
+  font-size: 11px;
+  padding: 3px 8px;
 }
 .pill-sep {
   width: 1px;
@@ -1109,9 +1199,11 @@ body.drawer-open .pill-actions {
 }
 .ssr-hidden { display: none; }
 
-@media (max-width: 640px) {
-  .pill-title { top: 10px; left: 10px; max-width: calc(100vw - 190px); }
-  .pill-actions { top: 10px; right: 10px; }
+@media (max-width: 760px) {
+  .pill-title { top: 10px; left: 10px; max-width: calc(100vw - 310px); }
+  .pill-actions { top: 10px; right: 10px; gap: 1px; }
+  .pill-btn { padding: 0 7px; font-size: 11.5px; }
+  .pill-btn.mode-btn { max-width: 120px; }
   .pill-zoom { bottom: 10px; left: 10px; }
   .edit-drawer { top: 10px; right: 10px; bottom: 10px; width: calc(100vw - 20px); }
 }
@@ -1125,16 +1217,267 @@ _JS_TEMPLATE = r"""
   const SVG_NS = "http://www.w3.org/2000/svg";
   const IR_SCRIPT_ID = "agpkg-flow-ir";
   const CATALOG_SCRIPT_ID = "agpkg-flow-catalog";
+  const RUNTIME_CATALOG_SCRIPT_ID = "agpkg-flow-runtime-catalog";
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const LIKELY_SECRET_RE =
+    /^(?:sk-|gh[opusr]_|github_pat_|AIza[0-9A-Za-z_-]{10}|AKIA[0-9A-Z]{16}|hf_|xox[baprs]-|bearer\s+)/i;
+  const EXEC_MODES = ["auto", "cross-harness", "native-subagent"];
+
+  const I18N = {
+    zh: {
+      editBtn: "编辑",
+      editBtnTitle: "打开/收起编辑抽屉",
+      provFull: "完整",
+      provCompact: "精简",
+      provTitle: "切换完整/精简来源",
+      langBtn: "中文",
+      langTitle: "切换 中文 / English",
+      themeTitle: "切换浅色/深色主题",
+      zoomOutTitle: "缩小",
+      zoomResetTitle: "重置缩放",
+      zoomInTitle: "放大",
+      zoomFit: "适配",
+      zoomFitTitle: "自适应画布",
+      tabEdit: "编辑",
+      tabSim: "模拟",
+      closeTitle: "关闭 (Esc)",
+      simActive: "在画布上高亮模拟路径",
+      simIter: "循环迭代",
+      simTests: "tests_failed (pytest 失败)",
+      simNl: "NL / main_agent 条件匹配",
+      simNoHooks: "所有无条件步骤执行；未触发任何钩子。",
+      simLinesUnit: " 行",
+      simFilesUnit: " 个文件",
+      mdRefStyle: "引用格式",
+      mdRaw: "保留源码格式",
+      mdCanonical: "标准四级坐标",
+      mdCompact: "紧凑域式",
+      mdCopy: "复制",
+      mdDownloadMd: "下载 .flow.md",
+      mdDownloadHtml: "下载 .html",
+      copiedMd: "已复制 FLOW.md",
+      downloadedPrefix: "已下载 ",
+      execModeAuto: "自动 (auto)",
+      execModeCross: "跨工具协同 (cross-harness)",
+      execModeNative: "原生子代理 (native-subagent)",
+      execModePillAuto: "模式: 自动",
+      execModePillCross: "模式: 跨工具",
+      execModePillNative: "模式: 原生子代理",
+      execModeHintAuto: "自动检测已配置 API 与 CLI；无可用外部 CLI 时安全回退为原生子代理。",
+      execModeHintCross: "强制使用隔离跨工具工作区 CLI/API（claude/codex/agy/dsh/opencode）。",
+      execModeHintNative: "直接生成原生子代理委托计划，无需外部 API 或 CLI 配置。",
+      execModeLabel: "执行模式 (execution_mode)",
+      execModeSwitched: "执行模式已切换为：",
+      addStep: "+ 步骤",
+      addChain: "+ 串联",
+      flowMeta: "流程元信息",
+      toolLabel: "工具",
+      addGate: "+ 闸门",
+      addLoop: "+ 循环",
+      addParallel: "+ 并行",
+      addHook: "+ 钩子",
+      metaHint: "点击画布中的任意节点即可编辑，或在下方配置流程元信息与执行模式。",
+      flowName: "流程名称",
+      provenance: "血统坐标 (kind::source::name::branch)",
+      description: "流程描述",
+      applyMeta: "应用元信息",
+      invalidFlowName: "无效的流程名称",
+      invalidProv: "血统坐标格式必须为 <kind>::<source>::<name>::<branch>",
+      updatedMeta: "已更新流程元信息",
+      stepId: "步骤 ID",
+      maxIters: "最大迭代次数 (1..50)",
+      untilCond: "退出条件 (until)",
+      maxConc: "最大并发数 (1..16)",
+      mergeStrategy: "合并策略",
+      failFast: "分支失败时立即中止 (fail_fast)",
+      chainedSteps: "串联步骤（至少 2 项）",
+      stepTarget: "步骤目标",
+      harnessLabel: "执行工具 / 子代理 (Harness / Subagent)",
+      harnessPlaceholder: "可选（留空跟随流程默认）",
+      harnessDefaultChip: "默认",
+      modelLabel: "模型覆盖 (Model，可选)",
+      modelPlaceholder: "输入或选择模型，如 cursor/gpt-6.3-astra@1m",
+      modelProfileLabel: "模型配置档 (Model Profile，可选)",
+      modelProfilePlaceholder: "可选配置档名称",
+      fallbackLabel: "备选工具链 (逗号分隔)",
+      writeScopesLabel: "写入范围 (Write Scopes，逗号分隔)",
+      whenCondLabel: "触发条件 (When，可选)",
+      applyBtn: "应用",
+      deleteBtn: "删除",
+      addChildBtn: "+ 子步骤",
+      cannotDeleteLast: "流程或循环中至少保留一个步骤",
+      savedPrefix: "已保存 ",
+      movedUp: "已上移步骤",
+      movedDown: "已下移步骤",
+      deletedPrefix: "已删除 ",
+      addedStep: "已添加步骤 ",
+      addedChain: "已添加串联 ",
+      addedGate: "已添加闸门 ",
+      addedLoop: "已添加循环 ",
+      addedParallel: "已添加并行 ",
+      addedHook: "已添加钩子 ",
+      hookId: "钩子 ID",
+      triggerEvent: "触发时机 (on:)",
+      whenCond: "触发条件 (when)",
+      runSteps: "执行目标（至少 1 项）",
+      recipeLabel: "配方",
+      customFlowPlaceholder: "自定义或嵌套 .flow.md...",
+      roleAll: "全部",
+      gateFreezeHint: "在编辑前锁定匹配文件/通配符，防止测试或评测被篡改。",
+      gateVerifyHint: "继续执行前运行确定性校验（测试、静态检查、锁定文件校验）。",
+      gateCheckpointHint: "保存确定性工作区检查点以便安全回滚恢复。",
+      gateRollbackHint: "将工作区更改恢复到上一个通过验证的检查点。",
+      hookAfterIter: "每轮循环结束后触发（适合 diff 规模或质量检查）。",
+      hookAfterStep: "任意顶层或嵌套步骤完成后立即触发。",
+      hookBeforePromote: "在最终采纳或提交成果前触发一次。",
+      hookOnDiffChanged: "当步骤修改工作树文件时触发。"
+    },
+    en: {
+      editBtn: "Edit",
+      editBtnTitle: "Toggle editor drawer",
+      provFull: "Full",
+      provCompact: "Compact",
+      provTitle: "Toggle full/compact provenance",
+      langBtn: "EN",
+      langTitle: "Switch Chinese / English",
+      themeTitle: "Toggle Light / Dark",
+      zoomOutTitle: "Zoom out",
+      zoomResetTitle: "Reset zoom",
+      zoomInTitle: "Zoom in",
+      zoomFit: "Fit",
+      zoomFitTitle: "Fit to viewport",
+      tabEdit: "Edit",
+      tabSim: "Simulate",
+      closeTitle: "Close (Esc)",
+      simActive: "Highlight simulation on canvas",
+      simIter: "loop iter",
+      simTests: "tests_failed (pytest fails)",
+      simNl: "NL / main_agent match",
+      simNoHooks: "All unconditional steps execute; no hooks fired.",
+      simLinesUnit: " lines",
+      simFilesUnit: " files",
+      mdRefStyle: "Ref style",
+      mdRaw: "Preserve source",
+      mdCanonical: "Canonical 4-level",
+      mdCompact: "Compact domain",
+      mdCopy: "Copy",
+      mdDownloadMd: "Download .flow.md",
+      mdDownloadHtml: "Download .html",
+      copiedMd: "Copied FLOW.md",
+      downloadedPrefix: "Downloaded ",
+      execModeAuto: "Auto (auto)",
+      execModeCross: "Cross-Harness (cross-harness)",
+      execModeNative: "Native Subagent (native-subagent)",
+      execModePillAuto: "Mode: Auto",
+      execModePillCross: "Mode: Cross",
+      execModePillNative: "Mode: Native",
+      execModeHintAuto:
+        "Uses external CLI/API when configured; falls back cleanly to native subagents otherwise.",
+      execModeHintCross: "Enforces isolated cross-harness CLI/API execution.",
+      execModeHintNative:
+        "Emits a structured native-subagent delegation plan without external API/CLI calls.",
+      execModeLabel: "Execution Mode (execution_mode)",
+      execModeSwitched: "Execution mode: ",
+      addStep: "+ Step",
+      addChain: "+ Chain",
+      flowMeta: "Flow Meta",
+      toolLabel: "Tool",
+      addGate: "+ Gate",
+      addLoop: "+ Loop",
+      addParallel: "+ Parallel",
+      addHook: "+ Hook",
+      metaHint:
+        "Click any node on the canvas to edit it, or update flow metadata & execution mode below.",
+      flowName: "Flow Name",
+      provenance: "Provenance (kind::source::name::branch)",
+      description: "Description",
+      applyMeta: "Apply Metadata",
+      invalidFlowName: "Invalid flow name",
+      invalidProv: "Provenance must be <kind>::<source>::<name>::<branch>",
+      updatedMeta: "Updated flow metadata",
+      stepId: "Step ID",
+      maxIters: "Max Iterations (1..50)",
+      untilCond: "Until Condition",
+      maxConc: "Max Concurrency (1..16)",
+      mergeStrategy: "Merge Strategy",
+      failFast: "Fail fast on branch failure",
+      chainedSteps: "Chained Steps (min 2)",
+      stepTarget: "Step Target",
+      harnessLabel: "Harness / Subagent (optional)",
+      harnessPlaceholder: "optional (inherit flow default)",
+      harnessDefaultChip: "Default",
+      modelLabel: "Model (optional)",
+      modelPlaceholder: "Select or enter model id (e.g. cursor/gpt-6.3-astra@1m)",
+      modelProfileLabel: "Model Profile (optional)",
+      modelProfilePlaceholder: "optional profile",
+      fallbackLabel: "Fallback Harnesses (comma-separated)",
+      writeScopesLabel: "Write Scopes (comma-separated)",
+      whenCondLabel: "When Condition (optional)",
+      applyBtn: "Apply",
+      deleteBtn: "Delete",
+      addChildBtn: "+ Child",
+      cannotDeleteLast: "Cannot delete the last step in a flow or loop",
+      savedPrefix: "Saved ",
+      movedUp: "Moved step up",
+      movedDown: "Moved step down",
+      deletedPrefix: "Deleted ",
+      addedStep: "Added step ",
+      addedChain: "Added chain ",
+      addedGate: "Added gate ",
+      addedLoop: "Added loop ",
+      addedParallel: "Added parallel ",
+      addedHook: "Added hook ",
+      hookId: "Hook ID",
+      triggerEvent: "Trigger Event (on:)",
+      whenCond: "When Condition",
+      runSteps: "Run Steps (min 1)",
+      recipeLabel: "Recipe",
+      customFlowPlaceholder: "Custom / nested .flow.md...",
+      roleAll: "All",
+      gateFreezeHint:
+        "Locks matching files/globs before edits so tests and evals stay immutable.",
+      gateVerifyHint:
+        "Runs deterministic verification (tests, lint, frozen-file checks) before proceeding.",
+      gateCheckpointHint: "Saves a deterministic workspace checkpoint for safe recovery.",
+      gateRollbackHint: "Reverts workspace changes back to the last verified checkpoint.",
+      hookAfterIter: "Runs after each loop iteration (ideal for diff-size or quality guards).",
+      hookAfterStep: "Runs immediately after any top-level or nested step completes.",
+      hookBeforePromote: "Runs once right before promoting or shipping the final flow result.",
+      hookOnDiffChanged: "Runs whenever a step modifies files in the working tree."
+    }
+  };
+
+  function validateModelJS(raw) {
+    if (raw === null || raw === undefined) return null;
+    const cleaned = String(raw).trim();
+    if (!cleaned) return null;
+    if (cleaned.startsWith("-") || /[\s\x00-\x1f\x7f]/.test(cleaned)) {
+      throw new Error(
+        "Invalid model '" + cleaned + "' (spaces, leading '-', or control chars disallowed)"
+      );
+    }
+    if (LIKELY_SECRET_RE.test(cleaned)) {
+      throw new Error("Refusing to store a raw secret token as a model name");
+    }
+    return cleaned;
+  }
   const BRACKET_REF_RE = /^\[([^\]]*)\](.*)$/;
   const GATE_OPS = new Set(["freeze", "verify", "checkpoint", "rollback"]);
   const GATE_OP_LIST = ["freeze", "verify", "checkpoint", "rollback"];
-  const GATE_HINTS = {
-    freeze: "Locks matching files/globs before edits so tests and evals stay immutable.",
-    verify: "Runs deterministic verification (tests, lint, frozen-file checks) before proceeding.",
-    checkpoint: "Saves a deterministic workspace checkpoint for safe recovery.",
-    rollback: "Reverts workspace changes back to the last verified checkpoint."
-  };
+  function getGateHint(op) {
+    if (op === "freeze") return t("gateFreezeHint");
+    if (op === "verify") return t("gateVerifyHint");
+    if (op === "checkpoint") return t("gateCheckpointHint");
+    if (op === "rollback") return t("gateRollbackHint");
+    return "";
+  }
+  function getHookTriggerHint(trig) {
+    if (trig === "after_loop_iter") return t("hookAfterIter");
+    if (trig === "after_step") return t("hookAfterStep");
+    if (trig === "before_promote") return t("hookBeforePromote");
+    if (trig === "on_diff_changed") return t("hookOnDiffChanged");
+    return "";
+  }
   const FREEZE_PRESETS = ["tests/**", "evaluator.py", "bench/**", "corpus/**"];
   const DOMAIN_ORDER = ["plan", "build", "optimize", "verify", "research"];
   const HOOK_TRIGGERS = [
@@ -1143,12 +1486,6 @@ _JS_TEMPLATE = r"""
     "before_promote",
     "on_diff_changed"
   ];
-  const HOOK_TRIGGER_HINTS = {
-    after_loop_iter: "Runs after each loop iteration (ideal for diff-size or quality guards).",
-    after_step: "Runs immediately after any top-level or nested step completes.",
-    before_promote: "Runs once right before promoting or shipping the final flow result.",
-    on_diff_changed: "Runs whenever a step modifies files in the working tree."
-  };
   const DET_METRIC_RE = new RegExp(
     "^(diff_lines|files_changed|every_n_iters|iter|iterations|exit_code|" +
     "tests_failed_count|changed_files|added_lines|deleted_lines)" +
@@ -1701,6 +2038,10 @@ _JS_TEMPLATE = r"""
       }
       const attrs = [];
       if (step.harness) attrs.push("harness: " + step.harness);
+      if (step.model) {
+        const needsSpan = /[(),`\[\]]/.test(step.model);
+        attrs.push("model: " + (needsSpan ? formatCodeSpan(step.model) : step.model));
+      }
       if (step.model_profile) attrs.push("profile: " + step.model_profile);
       if (step.fallback_harnesses && step.fallback_harnesses.length) {
         attrs.push("fallback: [" + step.fallback_harnesses.join(", ") + "]");
@@ -1721,11 +2062,16 @@ _JS_TEMPLATE = r"""
       "agpkg_flow: " + doc.agpkg_flow,
       "name: " + doc.name,
       "provenance: " + doc.provenance,
-      "harnesses: [" + doc.harnesses.join(", ") + "]",
+      "harnesses: [" + doc.harnesses.join(", ") + "]"
+    ];
+    if (doc.execution_mode && doc.execution_mode !== "auto") {
+      lines.push("execution_mode: " + doc.execution_mode);
+    }
+    lines.push(
       "---",
       "",
       "# " + doc.name
-    ];
+    );
     if (doc.description) {
       lines.push("");
       doc.description.split("\n").forEach(function (dl) {
@@ -1814,6 +2160,7 @@ _JS_TEMPLATE = r"""
   /* Application State */
   const irScriptEl = document.getElementById(IR_SCRIPT_ID);
   const catalogScriptEl = document.getElementById(CATALOG_SCRIPT_ID);
+  const runtimeCatalogEl = document.getElementById(RUNTIME_CATALOG_SCRIPT_ID);
   const CATALOG = (function () {
     if (!catalogScriptEl || !catalogScriptEl.textContent) return [];
     try {
@@ -1823,8 +2170,30 @@ _JS_TEMPLATE = r"""
       return [];
     }
   })();
+  const RUNTIME_CATALOG = (function () {
+    const fallback = {
+      harnesses: ["claude", "agy", "codex", "dsh", "opencode", "native-subagent"],
+      models: [],
+      profiles: []
+    };
+    if (!runtimeCatalogEl || !runtimeCatalogEl.textContent) return fallback;
+    try {
+      const parsed = JSON.parse(runtimeCatalogEl.textContent);
+      if (!parsed || typeof parsed !== "object") return fallback;
+      return {
+        harnesses: Array.isArray(parsed.harnesses) && parsed.harnesses.length
+          ? parsed.harnesses : fallback.harnesses,
+        models: Array.isArray(parsed.models) ? parsed.models : [],
+        profiles: Array.isArray(parsed.profiles) ? parsed.profiles : []
+      };
+    } catch (_err) {
+      return fallback;
+    }
+  })();
+  const initialLangAttr = document.documentElement.getAttribute("data-default-lang");
   const state = {
     doc: JSON.parse(irScriptEl.textContent),
+    lang: initialLangAttr === "en" ? "en" : "zh",
     provMode: "full",
     theme: "light",
     drawerOpen: false,
@@ -2058,7 +2427,10 @@ _JS_TEMPLATE = r"""
     const ref = step.ref;
     const hasBread = state.provMode === "full" && Boolean(refSourceBreadcrumb(ref));
     let h = hasBread ? 82 : 66;
-    if (step.harness || step.model_profile || (step.write_scopes && step.write_scopes.length)) {
+    if (
+      step.harness || step.model || step.model_profile ||
+      (step.write_scopes && step.write_scopes.length)
+    ) {
       h += 22;
     }
     if (step.when) h += measureWhenHeight(step.when, cardW) + 4;
@@ -2752,18 +3124,25 @@ _JS_TEMPLATE = r"""
         }, bread));
       }
 
-      if (step.harness || step.model_profile || (step.write_scopes && step.write_scopes.length)) {
+      if (
+        step.harness || step.model || step.model_profile ||
+        (step.write_scopes && step.write_scopes.length)
+      ) {
         let rxP = cardX + 16;
         const ryP = y + (bread ? 76 : 58);
-        if (step.harness) {
-          const hTxt = step.model_profile
-            ? (step.harness + ":" + step.model_profile)
-            : step.harness;
+        if (step.harness || step.model_profile) {
+          const baseH = step.harness || "default";
+          const hTxt = step.model_profile ? (baseH + ":" + step.model_profile) : baseH;
           rxP += drawInlinePillSVG(
             g, rxP, ryP, hTxt, accent,
             state.theme === "dark" ? "rgba(56,189,248,0.14)" : "rgba(59,130,246,0.10)",
             true
           ) + 6;
+        }
+        if (step.model) {
+          const mCol = state.theme === "dark" ? "#c4b5fd" : "#6d28d9";
+          const mBg = state.theme === "dark" ? "rgba(139,92,246,0.16)" : "rgba(124,58,237,0.10)";
+          rxP += drawInlinePillSVG(g, rxP, ryP, step.model, mCol, mBg, true) + 6;
         }
         if (step.write_scopes && step.write_scopes.length) {
           drawInlinePillSVG(
@@ -2991,7 +3370,7 @@ _JS_TEMPLATE = r"""
     const traceEl = document.getElementById("sim-trace");
     clearNode(traceEl);
     if (!traceLogs.length) {
-      traceEl.appendChild(el("div", null, "All unconditional steps execute; no hooks fired."));
+      traceEl.appendChild(el("div", null, t("simNoHooks")));
     } else {
       traceLogs.forEach(function (entry) {
         const row = el("div");
@@ -3046,13 +3425,104 @@ _JS_TEMPLATE = r"""
     return candidate;
   }
 
+  function t(key) {
+    const dict = I18N[state.lang] || I18N.zh;
+    if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
+    if (Object.prototype.hasOwnProperty.call(I18N.en, key)) return I18N.en[key];
+    return key;
+  }
+
+  function execModeLabel(mode, isPill) {
+    const m = mode || "auto";
+    if (isPill) {
+      if (m === "cross-harness") return t("execModePillCross");
+      if (m === "native-subagent") return t("execModePillNative");
+      return t("execModePillAuto");
+    }
+    if (m === "cross-harness") return t("execModeCross");
+    if (m === "native-subagent") return t("execModeNative");
+    return t("execModeAuto");
+  }
+
+  function execModeHint(mode) {
+    const m = mode || "auto";
+    if (m === "cross-harness") return t("execModeHintCross");
+    if (m === "native-subagent") return t("execModeHintNative");
+    return t("execModeHintAuto");
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.setAttribute("lang", state.lang === "zh" ? "zh-CN" : "en");
+    document.documentElement.setAttribute("data-default-lang", state.lang);
+    const editBtn = document.getElementById("btn-edit");
+    if (editBtn) editBtn.setAttribute("title", t("editBtnTitle"));
+    const editLbl = document.getElementById("btn-edit-label");
+    if (editLbl) editLbl.textContent = t("editBtn");
+    const provBtn = document.getElementById("btn-prov-mode");
+    if (provBtn) provBtn.setAttribute("title", t("provTitle"));
+    const provLbl = document.getElementById("prov-mode-label");
+    if (provLbl) provLbl.textContent = state.provMode === "full" ? t("provFull") : t("provCompact");
+    const execBtn = document.getElementById("btn-exec-mode");
+    if (execBtn) execBtn.setAttribute("data-exec-mode", state.doc.execution_mode || "auto");
+    const execLbl = document.getElementById("exec-mode-label");
+    if (execLbl) execLbl.textContent = execModeLabel(state.doc.execution_mode, true);
+    const langBtn = document.getElementById("btn-lang");
+    if (langBtn) {
+      langBtn.setAttribute("data-lang", state.lang);
+      langBtn.setAttribute("title", t("langTitle"));
+    }
+    const langLbl = document.getElementById("lang-label");
+    if (langLbl) langLbl.textContent = t("langBtn");
+    const themeBtn = document.getElementById("btn-theme");
+    if (themeBtn) themeBtn.setAttribute("title", t("themeTitle"));
+    const zOut = document.getElementById("btn-zoom-out");
+    if (zOut) zOut.setAttribute("title", t("zoomOutTitle"));
+    const zPct = document.getElementById("zoom-pct");
+    if (zPct) zPct.setAttribute("title", t("zoomResetTitle"));
+    const zIn = document.getElementById("btn-zoom-in");
+    if (zIn) zIn.setAttribute("title", t("zoomInTitle"));
+    const zFit = document.getElementById("btn-zoom-fit");
+    if (zFit) {
+      zFit.textContent = t("zoomFit");
+      zFit.setAttribute("title", t("zoomFitTitle"));
+    }
+    const tabEdit = document.getElementById("tab-btn-edit");
+    if (tabEdit) tabEdit.textContent = t("tabEdit");
+    const tabSim = document.getElementById("tab-btn-sim");
+    if (tabSim) tabSim.textContent = t("tabSim");
+    const closeBtn = document.getElementById("btn-close-drawer");
+    if (closeBtn) closeBtn.setAttribute("title", t("closeTitle"));
+    const simAct = document.getElementById("sim-active-lbl");
+    if (simAct) simAct.textContent = t("simActive");
+    const simIter = document.getElementById("sim-iter-lbl");
+    if (simIter) simIter.textContent = t("simIter");
+    const simTests = document.getElementById("sim-tests-lbl");
+    if (simTests) simTests.textContent = t("simTests");
+    const simNl = document.getElementById("sim-nl-lbl");
+    if (simNl) simNl.textContent = t("simNl");
+    const mdLbl = document.getElementById("md-format-lbl");
+    if (mdLbl) mdLbl.textContent = t("mdRefStyle");
+    const mdRaw = document.getElementById("md-opt-raw");
+    if (mdRaw) mdRaw.textContent = t("mdRaw");
+    const mdCan = document.getElementById("md-opt-canonical");
+    if (mdCan) mdCan.textContent = t("mdCanonical");
+    const mdCom = document.getElementById("md-opt-compact");
+    if (mdCom) mdCom.textContent = t("mdCompact");
+    const copyMd = document.getElementById("btn-copy-md");
+    if (copyMd) copyMd.textContent = t("mdCopy");
+    const dlMd = document.getElementById("btn-dl-md");
+    if (dlMd) dlMd.textContent = t("mdDownloadMd");
+    const dlHtml = document.getElementById("btn-dl-html");
+    if (dlHtml) dlHtml.textContent = t("mdDownloadHtml");
+  }
+
   function addNewStep(targetList, prefix) {
     const ids = collectAllStepIds(state.doc.steps, new Set());
     const id = makeUniqueId(prefix + "-" + (targetList.length + 1), ids);
     const ref = parseFlowRefJS("[agent] verify::local::verifier::main");
     targetList.push({ kind: "agent", id: id, ref: ref, when: null });
     state.selected = { type: "step", id: id };
-    commitAndRender("Added step " + id);
+    commitAndRender(t("addedStep") + id);
   }
 
   function addNewChain(targetList, prefix) {
@@ -3068,7 +3538,7 @@ _JS_TEMPLATE = r"""
       when: null
     });
     state.selected = { type: "step", id: id };
-    commitAndRender("Added chain " + id);
+    commitAndRender(t("addedChain") + id);
   }
 
   function addNewGate(targetList, prefix) {
@@ -3077,7 +3547,7 @@ _JS_TEMPLATE = r"""
     const ref = parseFlowRefJS("[tool] gate::verify");
     targetList.push({ kind: "gate", id: id, ref: ref, when: null });
     state.selected = { type: "step", id: id };
-    commitAndRender("Added gate " + id);
+    commitAndRender(t("addedGate") + id);
   }
 
   function addNewLoop() {
@@ -3094,7 +3564,7 @@ _JS_TEMPLATE = r"""
       when: null
     });
     state.selected = { type: "step", id: id };
-    commitAndRender("Added loop " + id);
+    commitAndRender(t("addedLoop") + id);
   }
 
   function addNewParallel() {
@@ -3123,7 +3593,7 @@ _JS_TEMPLATE = r"""
       when: null
     });
     state.selected = { type: "step", id: id };
-    commitAndRender("Added parallel " + id);
+    commitAndRender(t("addedParallel") + id);
   }
 
   function addNewHook() {
@@ -3136,7 +3606,7 @@ _JS_TEMPLATE = r"""
       run: [parseFlowRefJS("[workflow] optimize::nvlabs::nanolize::main")]
     });
     state.selected = { type: "hook", id: id };
-    commitAndRender("Added hook " + id);
+    commitAndRender(t("addedHook") + id);
   }
 
   function renderInspector() {
@@ -3144,11 +3614,11 @@ _JS_TEMPLATE = r"""
     clearNode(body);
 
     const addBar = el("div", { class: "btn-row", style: "margin-top:0;margin-bottom:6px" });
-    const addStepBtn = el("button", { class: "btn sm", type: "button" }, "+ Step");
+    const addStepBtn = el("button", { class: "btn sm", type: "button" }, t("addStep"));
     addStepBtn.addEventListener("click", function () { addNewStep(state.doc.steps, "step"); });
-    const addChainBtn = el("button", { class: "btn sm", type: "button" }, "+ Chain");
+    const addChainBtn = el("button", { class: "btn sm", type: "button" }, t("addChain"));
     addChainBtn.addEventListener("click", function () { addNewChain(state.doc.steps, "chain"); });
-    const metaBtn = el("button", { class: "btn sm", type: "button" }, "Flow Meta");
+    const metaBtn = el("button", { class: "btn sm", type: "button" }, t("flowMeta"));
     metaBtn.addEventListener("click", function () {
       state.selected = null;
       renderAll();
@@ -3157,14 +3627,14 @@ _JS_TEMPLATE = r"""
     body.appendChild(addBar);
 
     const toolBar = el("div", { class: "tool-add-group", role: "group", "aria-label": "Tools" });
-    toolBar.appendChild(el("span", { class: "tool-group-label" }, "Tool"));
-    const addGateBtn = el("button", { class: "btn sm", type: "button" }, "+ Gate");
+    toolBar.appendChild(el("span", { class: "tool-group-label" }, t("toolLabel")));
+    const addGateBtn = el("button", { class: "btn sm", type: "button" }, t("addGate"));
     addGateBtn.addEventListener("click", function () { addNewGate(state.doc.steps, "gate"); });
-    const addLoopBtn = el("button", { class: "btn sm", type: "button" }, "+ Loop");
+    const addLoopBtn = el("button", { class: "btn sm", type: "button" }, t("addLoop"));
     addLoopBtn.addEventListener("click", function () { addNewLoop(); });
-    const addParallelBtn = el("button", { class: "btn sm", type: "button" }, "+ Parallel");
+    const addParallelBtn = el("button", { class: "btn sm", type: "button" }, t("addParallel"));
     addParallelBtn.addEventListener("click", function () { addNewParallel(); });
-    const addHookBtn = el("button", { class: "btn sm", type: "button" }, "+ Hook");
+    const addHookBtn = el("button", { class: "btn sm", type: "button" }, t("addHook"));
     addHookBtn.addEventListener("click", function () { addNewHook(); });
     toolBar.append(addGateBtn, addLoopBtn, addParallelBtn, addHookBtn);
     body.appendChild(toolBar);
@@ -3376,7 +3846,7 @@ _JS_TEMPLATE = r"""
         const allChip = el("button", {
           type: "button",
           class: "chip-btn" + (pState.domainFilter === "all" ? " active" : "")
-        }, "All");
+        }, t("roleAll"));
         allChip.addEventListener("click", function () {
           pState.domainFilter = "all";
           renderRecipePickerBodyWrap();
@@ -3416,7 +3886,7 @@ _JS_TEMPLATE = r"""
         ? CATALOG
         : CATALOG.filter(function (c) { return c.kind === pState.domainFilter; });
 
-      const recipeLabel = el("div", { class: "picker-sub-label" }, "Recipe");
+      const recipeLabel = el("div", { class: "picker-sub-label" }, t("recipeLabel"));
       const recipeSelect = el("select");
 
       if (pState.domainFilter === "all" && domains.length > 0) {
@@ -3439,7 +3909,7 @@ _JS_TEMPLATE = r"""
         });
       }
 
-      const customOpt = el("option", { value: "__custom__" }, "Custom / nested .flow.md...");
+      const customOpt = el("option", { value: "__custom__" }, t("customFlowPlaceholder"));
       if (pState.selectedCoord === "__custom__" || !filteredEntries.length) {
         customOpt.selected = true;
       }
@@ -3519,7 +3989,7 @@ _JS_TEMPLATE = r"""
       });
       bodyWrap.appendChild(opGroup);
 
-      const hint = GATE_HINTS[pState.gateOp] || "";
+      const hint = getGateHint(pState.gateOp);
       if (hint) {
         bodyWrap.appendChild(el("div", { class: "picker-desc" }, hint));
       }
@@ -3956,8 +4426,33 @@ _JS_TEMPLATE = r"""
   }
 
   function renderFlowMetaEditor(container, showErr, clearErr) {
-    container.appendChild(el("div", { class: "hint-box" },
-      "Click any node on the canvas to edit it, or update flow metadata below."));
+    container.appendChild(el("div", { class: "hint-box" }, t("metaHint")));
+
+    let selectedMode = state.doc.execution_mode || "auto";
+    const modeWrap = el("div", { class: "form-field" });
+    modeWrap.appendChild(el("label", null, t("execModeLabel")));
+    const modeGroup = el("div", { class: "seg-group", role: "group" });
+    const modeHintEl = el("div", { class: "picker-desc" }, execModeHint(selectedMode));
+    function renderModePills() {
+      clearNode(modeGroup);
+      EXEC_MODES.forEach(function (modeVal) {
+        const btn = el("button", {
+          type: "button",
+          class: "seg-btn" + (selectedMode === modeVal ? " active" : "")
+        }, execModeLabel(modeVal, false));
+        btn.addEventListener("click", function () {
+          selectedMode = modeVal;
+          state.doc.execution_mode = modeVal;
+          modeHintEl.textContent = execModeHint(modeVal);
+          renderModePills();
+          commitAndRender(t("execModeSwitched") + execModeLabel(modeVal, false));
+        });
+        modeGroup.appendChild(btn);
+      });
+    }
+    renderModePills();
+    modeWrap.append(modeGroup, modeHintEl);
+    container.appendChild(modeWrap);
 
     const nameInput = el("input", { value: state.doc.name });
     const provInput = el("input", { value: state.doc.provenance });
@@ -3969,25 +4464,26 @@ _JS_TEMPLATE = r"""
       wrap.append(el("label", null, lbl), input);
       container.appendChild(wrap);
     }
-    addField("Flow Name", nameInput);
-    addField("Provenance (kind::source::name::branch)", provInput);
-    addField("Description", descInput);
+    addField(t("flowName"), nameInput);
+    addField(t("provenance"), provInput);
+    addField(t("description"), descInput);
 
-    const saveBtn = el("button", { class: "btn primary", type: "button" }, "Apply Metadata");
+    const saveBtn = el("button", { class: "btn primary", type: "button" }, t("applyMeta"));
     saveBtn.addEventListener("click", function () {
       clearErr();
       const n = nameInput.value.trim();
       const p = provInput.value.trim();
-      if (!NAME_RE.test(n)) { showErr("Invalid flow name"); return; }
+      if (!NAME_RE.test(n)) { showErr(t("invalidFlowName")); return; }
       const pParts = p.split("::");
       if (pParts.length !== 4 || !pParts.every(function (s) { return NAME_RE.test(s); })) {
-        showErr("Provenance must be <kind>::<source>::<name>::<branch>");
+        showErr(t("invalidProv"));
         return;
       }
       state.doc.name = n;
       state.doc.provenance = p;
       state.doc.description = descInput.value.trim();
-      commitAndRender("Updated flow metadata");
+      state.doc.execution_mode = selectedMode;
+      commitAndRender(t("updatedMeta"));
     });
     container.appendChild(saveBtn);
   }
@@ -4002,7 +4498,7 @@ _JS_TEMPLATE = r"""
       container.appendChild(wrap);
     }
 
-    addField("Step ID", idInput);
+    addField(t("stepId"), idInput);
 
     let refPicker = null;
     let maxStepper = null;
@@ -4012,6 +4508,7 @@ _JS_TEMPLATE = r"""
     let parMergeValue = step.merge_strategy || "disjoint-patch";
     let parFailFastInput = null;
     let harnessInput = null;
+    let modelInput = null;
     let profileInput = null;
     let fallbackInput = null;
     let scopesInput = null;
@@ -4019,11 +4516,11 @@ _JS_TEMPLATE = r"""
     if (step.kind === "loop") {
       maxStepper = createStepper(step.max_iters, 1, 50);
       untilBuilder = createConditionBuilder(step.until, { allowEmpty: false });
-      addField("Max Iterations (1..50)", maxStepper.element);
-      addField("Until Condition", untilBuilder.element);
+      addField(t("maxIters"), maxStepper.element);
+      addField(t("untilCond"), untilBuilder.element);
     } else if (step.kind === "parallel") {
       parConcStepper = createStepper(step.max_concurrency || 3, 1, 16);
-      addField("Max Concurrency (1..16)", parConcStepper.element);
+      addField(t("maxConc"), parConcStepper.element);
       const mergeSeg = el("div", { class: "btn-row", style: "margin-top:0" });
       ["disjoint-patch", "readonly-only"].forEach(function (modeOpt) {
         const b = el("button", {
@@ -4038,15 +4535,15 @@ _JS_TEMPLATE = r"""
         });
         mergeSeg.appendChild(b);
       });
-      addField("Merge Strategy", mergeSeg);
+      addField(t("mergeStrategy"), mergeSeg);
       parFailFastInput = el("input", { type: "checkbox" });
       parFailFastInput.checked = Boolean(step.fail_fast);
       const ffWrap = el("label", { class: "toggle-row" });
-      ffWrap.append(el("span", null, "Fail fast on branch failure"), parFailFastInput);
+      ffWrap.append(el("span", null, t("failFast")), parFailFastInput);
       container.appendChild(ffWrap);
     } else if (step.kind === "chain") {
       chainEditor = createRefListEditor(step.refs, {
-        label: "Chained Steps (min 2)",
+        label: t("chainedSteps"),
         minItems: 2,
         onError: showErr,
         onChange: function (updatedRefs, msg) {
@@ -4061,10 +4558,101 @@ _JS_TEMPLATE = r"""
       container.appendChild(chainEditor.element);
     } else {
       refPicker = createRefPicker(step.ref);
-      addField("Step Target", refPicker.element);
+      addField(t("stepTarget"), refPicker.element);
       if (step.kind === "agent" || step.kind === "workflow") {
-        harnessInput = el("input", { value: step.harness || "", placeholder: "optional" });
-        profileInput = el("input", { value: step.model_profile || "", placeholder: "optional" });
+        const harnessBox = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
+        const harnessChips = el("div", { class: "chip-row" });
+        harnessInput = el("input", {
+          value: step.harness || "",
+          placeholder: t("harnessPlaceholder")
+        });
+        function syncHarnessChips() {
+          clearNode(harnessChips);
+          const curH = harnessInput.value.trim().toLowerCase();
+          const defChip = el("button", {
+            type: "button",
+            class: "chip-btn compact" + (!curH ? " active" : "")
+          }, t("harnessDefaultChip"));
+          defChip.addEventListener("click", function () {
+            harnessInput.value = "";
+            syncHarnessChips();
+          });
+          harnessChips.appendChild(defChip);
+          RUNTIME_CATALOG.harnesses.forEach(function (hName) {
+            const cBtn = el("button", {
+              type: "button",
+              class: "chip-btn compact mono" + (curH === hName ? " active" : "")
+            }, hName);
+            cBtn.addEventListener("click", function () {
+              harnessInput.value = hName;
+              syncHarnessChips();
+            });
+            harnessChips.appendChild(cBtn);
+          });
+        }
+        harnessInput.addEventListener("input", syncHarnessChips);
+        syncHarnessChips();
+        harnessBox.append(harnessChips, harnessInput);
+        addField(t("harnessLabel"), harnessBox);
+
+        const modelListId = "agpkg-model-datalist";
+        let modelListEl = document.getElementById(modelListId);
+        if (!modelListEl) {
+          modelListEl = el("datalist", { id: modelListId });
+          document.body.appendChild(modelListEl);
+        }
+        clearNode(modelListEl);
+        RUNTIME_CATALOG.models.forEach(function (mName) {
+          modelListEl.appendChild(el("option", { value: mName }));
+        });
+        const modelBox = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
+        modelInput = el("input", {
+          value: step.model || "",
+          placeholder: t("modelPlaceholder"),
+          list: modelListId
+        });
+        if (RUNTIME_CATALOG.models.length > 0) {
+          const modelChips = el("div", { class: "chip-row" });
+          function syncModelChips() {
+            clearNode(modelChips);
+            const curM = modelInput.value.trim();
+            RUNTIME_CATALOG.models.slice(0, 10).forEach(function (mName) {
+              const mBtn = el("button", {
+                type: "button",
+                class: "chip-btn compact mono" + (curM === mName ? " active" : "")
+              }, mName);
+              mBtn.addEventListener("click", function () {
+                modelInput.value = (curM === mName) ? "" : mName;
+                syncModelChips();
+              });
+              modelChips.appendChild(mBtn);
+            });
+          }
+          modelInput.addEventListener("input", syncModelChips);
+          syncModelChips();
+          modelBox.append(modelChips, modelInput);
+        } else {
+          modelBox.append(modelInput);
+        }
+        addField(t("modelLabel"), modelBox);
+
+        const profileListId = "agpkg-profile-datalist";
+        let profileListEl = document.getElementById(profileListId);
+        if (!profileListEl) {
+          profileListEl = el("datalist", { id: profileListId });
+          document.body.appendChild(profileListEl);
+        }
+        clearNode(profileListEl);
+        RUNTIME_CATALOG.profiles.forEach(function (pName) {
+          profileListEl.appendChild(el("option", { value: pName }));
+        });
+        profileInput = el("input", {
+          value: step.model_profile || "",
+          placeholder: t("modelProfilePlaceholder"),
+          list: profileListId
+        });
+        addField(t("modelProfileLabel"), profileInput);
+
         fallbackInput = el("input", {
           value: (step.fallback_harnesses || []).join(", "),
           placeholder: "codex, dsh"
@@ -4073,18 +4661,16 @@ _JS_TEMPLATE = r"""
           value: formatScopeListJS(step.write_scopes || []),
           placeholder: "src/**, tests/**"
         });
-        addField("Harness (optional)", harnessInput);
-        addField("Model Profile (optional)", profileInput);
-        addField("Fallback Harnesses (comma-separated)", fallbackInput);
-        addField("Write Scopes (comma-separated)", scopesInput);
+        addField(t("fallbackLabel"), fallbackInput);
+        addField(t("writeScopesLabel"), scopesInput);
       }
     }
 
     const whenBuilder = createConditionBuilder(step.when, { allowEmpty: true });
-    addField("When Condition (optional)", whenBuilder.element);
+    addField(t("whenCondLabel"), whenBuilder.element);
 
     const actions = el("div", { class: "btn-row" });
-    const applyBtn = el("button", { class: "btn primary sm", type: "button" }, "Apply");
+    const applyBtn = el("button", { class: "btn primary sm", type: "button" }, t("applyBtn"));
     applyBtn.addEventListener("click", function () {
       clearErr();
       try {
@@ -4128,13 +4714,17 @@ _JS_TEMPLATE = r"""
           step.when = newWhen;
           if (step.kind === "gate") {
             delete step.harness;
+            delete step.model;
             delete step.model_profile;
             delete step.fallback_harnesses;
             delete step.write_scopes;
           } else {
             if (harnessInput) {
-              const hVal = harnessInput.value.trim();
+              const hVal = harnessInput.value.trim().toLowerCase();
               step.harness = hVal || null;
+            }
+            if (modelInput) {
+              step.model = validateModelJS(modelInput.value);
             }
             if (profileInput) {
               const pVal = profileInput.value.trim();
@@ -4151,7 +4741,7 @@ _JS_TEMPLATE = r"""
           }
         }
         state.selected = { type: "step", id: step.id };
-        commitAndRender("Saved " + step.id);
+        commitAndRender(t("savedPrefix") + step.id);
       } catch (e) {
         showErr(e.message);
       }
@@ -4163,7 +4753,7 @@ _JS_TEMPLATE = r"""
       const tmp = loc.list[loc.index - 1];
       loc.list[loc.index - 1] = loc.list[loc.index];
       loc.list[loc.index] = tmp;
-      commitAndRender("Moved step up");
+      commitAndRender(t("movedUp"));
     });
 
     const downBtn = el("button", { class: "btn sm", type: "button" }, "\u2193");
@@ -4172,24 +4762,24 @@ _JS_TEMPLATE = r"""
       const tmp = loc.list[loc.index + 1];
       loc.list[loc.index + 1] = loc.list[loc.index];
       loc.list[loc.index] = tmp;
-      commitAndRender("Moved step down");
+      commitAndRender(t("movedDown"));
     });
 
-    const delBtn = el("button", { class: "btn sm danger", type: "button" }, "Delete");
+    const delBtn = el("button", { class: "btn sm danger", type: "button" }, t("deleteBtn"));
     delBtn.addEventListener("click", function () {
       clearErr();
       if (loc.list.length <= 1) {
-        showErr("Cannot delete the last step in a flow or loop");
+        showErr(t("cannotDeleteLast"));
         return;
       }
       loc.list.splice(loc.index, 1);
       state.selected = null;
-      commitAndRender("Deleted " + step.id);
+      commitAndRender(t("deletedPrefix") + step.id);
     });
 
     actions.append(applyBtn, upBtn, downBtn, delBtn);
     if (step.kind === "loop" || step.kind === "parallel") {
-      const addChildBtn = el("button", { class: "btn sm", type: "button" }, "+ Child");
+      const addChildBtn = el("button", { class: "btn sm", type: "button" }, t("addChildBtn"));
       addChildBtn.addEventListener("click", function () {
         addNewStep(step.steps, step.id);
       });
@@ -4208,23 +4798,23 @@ _JS_TEMPLATE = r"""
       wrap.append(el("label", null, lbl), node);
       container.appendChild(wrap);
     }
-    addField("Hook ID", idInput);
+    addField(t("hookId"), idInput);
 
     const triggerBox = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
     const triggerGroup = el("div", { class: "seg-group grid-2", role: "group" });
     const triggerHint = el("div", { class: "picker-desc" },
-      HOOK_TRIGGER_HINTS[selectedTrigger] || "");
+      getHookTriggerHint(selectedTrigger));
 
     function renderTriggerPills() {
       clearNode(triggerGroup);
-      HOOK_TRIGGERS.forEach(function (t) {
+      HOOK_TRIGGERS.forEach(function (trig) {
         const btn = el("button", {
           type: "button",
-          class: "seg-btn mono" + (selectedTrigger === t ? " active" : "")
-        }, t);
+          class: "seg-btn mono" + (selectedTrigger === trig ? " active" : "")
+        }, trig);
         btn.addEventListener("click", function () {
-          selectedTrigger = t;
-          triggerHint.textContent = HOOK_TRIGGER_HINTS[t] || "";
+          selectedTrigger = trig;
+          triggerHint.textContent = getHookTriggerHint(trig);
           renderTriggerPills();
         });
         triggerGroup.appendChild(btn);
@@ -4232,13 +4822,13 @@ _JS_TEMPLATE = r"""
     }
     renderTriggerPills();
     triggerBox.append(triggerGroup, triggerHint);
-    addField("Trigger Event (on:)", triggerBox);
+    addField(t("triggerEvent"), triggerBox);
 
     const whenBuilder = createConditionBuilder(hook.when, { allowEmpty: false });
-    addField("When Condition", whenBuilder.element);
+    addField(t("whenCond"), whenBuilder.element);
 
     const runEditor = createRefListEditor(hook.run, {
-      label: "Run Steps (min 1)",
+      label: t("runSteps"),
       minItems: 1,
       onError: showErr,
       onChange: function (updatedRefs, msg) {
@@ -4253,7 +4843,7 @@ _JS_TEMPLATE = r"""
     container.appendChild(runEditor.element);
 
     const actions = el("div", { class: "btn-row" });
-    const applyBtn = el("button", { class: "btn primary sm", type: "button" }, "Apply");
+    const applyBtn = el("button", { class: "btn primary sm", type: "button" }, t("applyBtn"));
     applyBtn.addEventListener("click", function () {
       clearErr();
       try {
@@ -4271,17 +4861,17 @@ _JS_TEMPLATE = r"""
         hook.when = newWhen;
         hook.run = newRun;
         state.selected = { type: "hook", id: hook.id };
-        commitAndRender("Saved " + hook.id);
+        commitAndRender(t("savedPrefix") + hook.id);
       } catch (e) {
         showErr(e.message);
       }
     });
 
-    const delBtn = el("button", { class: "btn sm danger", type: "button" }, "Delete");
+    const delBtn = el("button", { class: "btn sm danger", type: "button" }, t("deleteBtn"));
     delBtn.addEventListener("click", function () {
       state.doc.hooks.splice(hIdx, 1);
       state.selected = null;
-      commitAndRender("Deleted " + hook.id);
+      commitAndRender(t("deletedPrefix") + hook.id);
     });
 
     actions.append(applyBtn, delBtn);
@@ -4309,9 +4899,9 @@ _JS_TEMPLATE = r"""
     document.getElementById("sim-iter-val").textContent =
       state.sim.iter + " / " + maxIters;
     document.getElementById("sim-diff-val").textContent =
-      state.sim.diff_lines + " lines";
+      state.sim.diff_lines + t("simLinesUnit");
     document.getElementById("sim-files-val").textContent =
-      state.sim.files_changed + " files";
+      state.sim.files_changed + t("simFilesUnit");
   }
 
   function commitAndRender(toastMsg) {
@@ -4321,6 +4911,7 @@ _JS_TEMPLATE = r"""
   }
 
   function renderAll() {
+    applyStaticI18n();
     updateTitlePill();
     syncSimControls();
     renderTopology();
@@ -4342,6 +4933,8 @@ _JS_TEMPLATE = r"""
     syncEmbeddedIR();
     const clone = document.documentElement.cloneNode(true);
     clone.removeAttribute("data-theme");
+    clone.setAttribute("data-default-lang", state.lang);
+    clone.setAttribute("lang", state.lang === "zh" ? "zh-CN" : "en");
     const cloneBody = clone.querySelector("body");
     if (cloneBody) cloneBody.classList.remove("drawer-open");
     const cloneDrawer = clone.querySelector("#edit-drawer");
@@ -4355,6 +4948,8 @@ _JS_TEMPLATE = r"""
     if (cloneIr) cloneIr.textContent = "\n" + safeJsonForScript(state.doc) + "\n";
     const cloneCat = clone.querySelector("#" + CATALOG_SCRIPT_ID);
     if (cloneCat) cloneCat.textContent = "\n" + safeJsonForScript(CATALOG) + "\n";
+    const cloneRtCat = clone.querySelector("#" + RUNTIME_CATALOG_SCRIPT_ID);
+    if (cloneRtCat) cloneRtCat.textContent = "\n" + safeJsonForScript(RUNTIME_CATALOG) + "\n";
     const cloneSvg = clone.querySelector("#topology-svg");
     if (cloneSvg) clearNode(cloneSvg);
     const cloneInsp = clone.querySelector("#inspector-body");
@@ -4471,9 +5066,21 @@ _JS_TEMPLATE = r"""
     const btn = document.getElementById("btn-prov-mode");
     btn.setAttribute("data-mode", state.provMode);
     btn.classList.toggle("active", state.provMode === "full");
-    document.getElementById("prov-mode-label").textContent =
-      state.provMode === "full" ? "Full" : "Compact";
+    applyStaticI18n();
     renderTopology();
+  });
+
+  document.getElementById("btn-exec-mode").addEventListener("click", function () {
+    const cur = state.doc.execution_mode || "auto";
+    const idx = EXEC_MODES.indexOf(cur);
+    const next = EXEC_MODES[(idx + 1) % EXEC_MODES.length];
+    state.doc.execution_mode = next;
+    commitAndRender(t("execModeSwitched") + execModeLabel(next, false));
+  });
+
+  document.getElementById("btn-lang").addEventListener("click", function () {
+    state.lang = state.lang === "zh" ? "en" : "zh";
+    renderAll();
   });
 
   function updateThemeIcon() {
@@ -4524,9 +5131,9 @@ _JS_TEMPLATE = r"""
     const md = formatFlowMd(
       state.doc, state.mdFormat === "canonical", state.mdFormat === "compact"
     );
-    if (navigator.clipboard && navigator.clipboard.writeText) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(md).then(function () {
-        showToast("Copied FLOW.md");
+        showToast(t("copiedMd"));
       });
     } else {
       const ta = el("textarea", { style: "position:fixed;opacity:0" });
@@ -4535,7 +5142,7 @@ _JS_TEMPLATE = r"""
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
-      showToast("Copied FLOW.md");
+      showToast(t("copiedMd"));
     }
   });
 
@@ -4544,13 +5151,13 @@ _JS_TEMPLATE = r"""
       state.doc, state.mdFormat === "canonical", state.mdFormat === "compact"
     );
     downloadBlob(state.doc.name + ".flow.md", md, "text/markdown;charset=utf-8");
-    showToast("Downloaded " + state.doc.name + ".flow.md");
+    showToast(t("downloadedPrefix") + state.doc.name + ".flow.md");
   });
 
   document.getElementById("btn-dl-html").addEventListener("click", function () {
     const htmlOut = buildUpdatedHtml();
     downloadBlob(state.doc.name + ".flow.html", htmlOut, "text/html;charset=utf-8");
-    showToast("Downloaded " + state.doc.name + ".flow.html");
+    showToast(t("downloadedPrefix") + state.doc.name + ".flow.html");
   });
 
   document.getElementById("sim-active").addEventListener("change", function (e) {
@@ -4621,7 +5228,9 @@ def compile_flow_html(
     doc: FlowDocument,
     *,
     title: str | None = None,
-    catalog: list[dict[str, Any]] | None = None,
+    lang: str = "zh",
+    catalog: list[dict[str, Any]] | dict[str, Any] | None = None,
+    runtime_catalog: dict[str, Any] | None = None,
     recipes_dir: Path | None = None,
     agpkg_home: Path | None = None,
     registry: list[Any] | None = None,
@@ -4635,27 +5244,79 @@ def compile_flow_html(
     from agpkg.paths import sanitize_json_value
     from agpkg.redaction import redact_secrets
 
+    norm_lang = _normalize_ui_lang(lang)
+    html_lang_attr = "zh-CN" if norm_lang == "zh" else "en"
+
     ir_dict = sanitize_json_value(doc.to_ir_dict())
     ir_json_safe = _serialize_ir_json_safe(ir_dict)
-    raw_catalog = (
-        _build_recipe_catalog(
-            recipes_dir=recipes_dir,
-            agpkg_home=agpkg_home,
-            registry=registry,
-        )
-        if catalog is None
-        else catalog
+
+    resolved_runtime_src: dict[str, Any] | None = (
+        dict(runtime_catalog) if isinstance(runtime_catalog, dict) else None
     )
+    if isinstance(catalog, dict):
+        raw_recipes = catalog.get("recipes")
+        if raw_recipes is None:
+            raw_catalog = _build_recipe_catalog(
+                recipes_dir=recipes_dir,
+                agpkg_home=agpkg_home,
+                registry=registry,
+            )
+        else:
+            raw_catalog = list(raw_recipes) if isinstance(raw_recipes, list) else []
+        if resolved_runtime_src is None:
+            resolved_runtime_src = catalog
+        else:
+            merged_rt = dict(catalog)
+            for k in ("harnesses", "models", "profiles"):
+                if k in resolved_runtime_src:
+                    merged_rt[k] = resolved_runtime_src[k]
+            resolved_runtime_src = merged_rt
+    else:
+        raw_catalog = (
+            _build_recipe_catalog(
+                recipes_dir=recipes_dir,
+                agpkg_home=agpkg_home,
+                registry=registry,
+            )
+            if catalog is None
+            else catalog
+        )
+
     catalog_entries = sanitize_json_value(raw_catalog)
     catalog_json_safe = _serialize_ir_json_safe(catalog_entries)
+    runtime_catalog_clean = _sanitize_runtime_catalog(resolved_runtime_src)
+    runtime_catalog_json_safe = _serialize_ir_json_safe(runtime_catalog_clean)
+
     raw_title = title.strip() if title and title.strip() else f"{doc.name} — agpkg Flow"
     page_title = redact_secrets(raw_title)
     title_escaped = _escape_html(page_title)
     name_escaped = _escape_html(redact_secrets(doc.name))
     ssr_summary = redact_secrets(_render_ssr_summary(doc))
 
+    is_zh = norm_lang == "zh"
+    edit_lbl = "编辑" if is_zh else "Edit"
+    prov_lbl = "完整" if is_zh else "Full"
+    lang_lbl = "中文" if is_zh else "EN"
+    mode_map = (
+        {
+            "auto": "模式: 自动",
+            "cross-harness": "模式: 跨工具",
+            "native-subagent": "模式: 原生子代理",
+        }
+        if is_zh
+        else {
+            "auto": "Mode: Auto",
+            "cross-harness": "Mode: Cross",
+            "native-subagent": "Mode: Native",
+        }
+    )
+    mode_lbl = mode_map.get(doc.execution_mode, doc.execution_mode)
+    fit_lbl = "适配" if is_zh else "Fit"
+    tab_edit_lbl = "编辑" if is_zh else "Edit"
+    tab_sim_lbl = "模拟" if is_zh else "Simulate"
+
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{html_lang_attr}" data-default-lang="{norm_lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -4681,12 +5342,22 @@ def compile_flow_html(
         <path d="M11.5 2.5l2 2-8.2 8.2-2.6.6.6-2.6 8.2-8.2z"
           stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </svg>
-      <span>Edit</span>
+      <span id="btn-edit-label">{edit_lbl}</span>
+    </button>
+    <span class="pill-sep" aria-hidden="true"></span>
+    <button id="btn-exec-mode" class="pill-btn mode-btn active" type="button"
+      data-exec-mode="{_escape_html(doc.execution_mode)}" title="Cycle execution mode">
+      <span id="exec-mode-label">{_escape_html(mode_lbl)}</span>
     </button>
     <span class="pill-sep" aria-hidden="true"></span>
     <button id="btn-prov-mode" class="pill-btn active" type="button"
       data-mode="full" title="Toggle full/compact provenance">
-      <span id="prov-mode-label">Full</span>
+      <span id="prov-mode-label">{prov_lbl}</span>
+    </button>
+    <span class="pill-sep" aria-hidden="true"></span>
+    <button id="btn-lang" class="pill-btn lang-btn" type="button"
+      data-lang="{norm_lang}" title="Switch Chinese / English">
+      <span id="lang-label">{lang_lbl}</span>
     </button>
     <span class="pill-sep" aria-hidden="true"></span>
     <button id="btn-theme" class="pill-btn icon-only" type="button"
@@ -4712,14 +5383,16 @@ def compile_flow_html(
     <button id="zoom-pct" class="zoom-val" type="button" title="Reset zoom">100%</button>
     <button id="btn-zoom-in" class="pill-btn icon-only" type="button" title="Zoom in">+</button>
     <span class="pill-sep" aria-hidden="true"></span>
-    <button id="btn-zoom-fit" class="pill-btn" type="button" title="Fit to viewport">Fit</button>
+    <button id="btn-zoom-fit" class="pill-btn" type="button"
+      title="Fit to viewport">{fit_lbl}</button>
   </div>
 
   <aside id="edit-drawer" class="edit-drawer" aria-hidden="true" aria-label="Flow Editor">
     <div class="drawer-header">
       <div class="tab-bar" role="tablist">
-        <button id="tab-btn-edit" class="tab-btn active" type="button" role="tab">Edit</button>
-        <button id="tab-btn-sim" class="tab-btn" type="button" role="tab">Simulate</button>
+        <button id="tab-btn-edit" class="tab-btn active" type="button"
+          role="tab">{tab_edit_lbl}</button>
+        <button id="tab-btn-sim" class="tab-btn" type="button" role="tab">{tab_sim_lbl}</button>
         <button id="tab-btn-md" class="tab-btn" type="button" role="tab">FLOW.md</button>
       </div>
       <button id="btn-close-drawer" class="pill-btn icon-only" type="button"
@@ -4734,7 +5407,7 @@ def compile_flow_html(
       <section id="tab-panel-sim" class="tab-panel">
         <div class="sim-grid">
           <label class="toggle-row">
-            <span>Highlight simulation on canvas</span>
+            <span id="sim-active-lbl">Highlight simulation on canvas</span>
             <input id="sim-active" type="checkbox">
           </label>
           <div class="sim-row">
@@ -4753,17 +5426,17 @@ def compile_flow_html(
           </div>
           <div class="sim-row">
             <div class="sim-row-head">
-              <label for="sim-iter">loop iter</label>
+              <label id="sim-iter-lbl" for="sim-iter">loop iter</label>
               <span id="sim-iter-val" class="mono">2 / 5</span>
             </div>
             <input id="sim-iter" type="range" min="1" max="5" value="2">
           </div>
           <label class="toggle-row">
-            <span>tests_failed (pytest fails)</span>
+            <span id="sim-tests-lbl">tests_failed (pytest fails)</span>
             <input id="sim-tests-failed" type="checkbox" checked>
           </label>
           <label class="toggle-row">
-            <span>NL / main_agent match</span>
+            <span id="sim-nl-lbl">NL / main_agent match</span>
             <input id="sim-nl" type="checkbox">
           </label>
         </div>
@@ -4772,11 +5445,11 @@ def compile_flow_html(
 
       <section id="tab-panel-md" class="tab-panel">
         <div class="md-toolbar">
-          <label for="md-format-select">Ref style</label>
+          <label id="md-format-lbl" for="md-format-select">Ref style</label>
           <select id="md-format-select" class="btn sm">
-            <option value="raw">Preserve source</option>
-            <option value="canonical">Canonical 4-level</option>
-            <option value="compact">Compact domain</option>
+            <option id="md-opt-raw" value="raw">Preserve source</option>
+            <option id="md-opt-canonical" value="canonical">Canonical 4-level</option>
+            <option id="md-opt-compact" value="compact">Compact domain</option>
           </select>
         </div>
         <pre id="md-preview" class="md-pre mono"></pre>
@@ -4797,12 +5470,18 @@ def compile_flow_html(
   <script id="{FLOW_CATALOG_SCRIPT_ID}" type="application/json">
 {catalog_json_safe}
   </script>
+  <script id="{FLOW_RUNTIME_CATALOG_SCRIPT_ID}" type="application/json">
+{runtime_catalog_json_safe}
+  </script>
   <script>
 {_JS_TEMPLATE}
   </script>
 </body>
 </html>
 """
+
+
+render_flow_html = compile_flow_html
 
 
 def decompile_flow_html(html_text: str) -> FlowDocument:

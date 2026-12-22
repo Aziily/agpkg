@@ -67,10 +67,15 @@ from agpkg.flow.schema import (
     collect_branch_write_scopes,
     path_matches_scope,
     resolve_flow_ref,
+    validate_optional_model_name,
 )
 from agpkg.flow.workspace import auto_sync_flow_file_if_workspace
 from agpkg.lineage import RegistryEntry, list_registry
-from agpkg.orchestrator import execute_agent_run, extract_harness_assistant_text
+from agpkg.orchestrator import (
+    execute_agent_run,
+    extract_harness_assistant_text,
+    resolve_effective_execution_mode,
+)
 from agpkg.paths import (
     atomic_write_private_bytes,
     ensure_agpkg_layout,
@@ -97,6 +102,7 @@ from agpkg.schema import FreezeManifest, HarnessName, RunState, RunStatus, Sandb
 from agpkg.store import isolated_git_env, run_git
 from agpkg.workspace import prepare_workspace
 
+_ORCHESTRATOR_EXECUTE_AGENT_RUN = execute_agent_run
 StepExecutor = Callable[[FlowRef, dict[str, Any]], dict[str, Any] | bool]
 JudgeFn = Callable[[str, dict[str, Any]], bool]
 
@@ -559,6 +565,15 @@ def _probe_harness_available(
     return True, None
 
 
+def _clean_model_override(model_override: str | None) -> str | None:
+    if model_override is None:
+        return None
+    try:
+        return validate_optional_model_name(model_override)
+    except ValueError as exc:
+        raise RecipeValidationError(str(exc)) from exc
+
+
 def _resolve_runtime_settings(
     *,
     target_root: Path,
@@ -573,15 +588,22 @@ def _resolve_runtime_settings(
 
     resolved_home = get_agpkg_home(agpkg_home).resolve()
     proj_defaults = _resolve_project_defaults(resolved_target)
+    native_subagent_harness = False
 
     if harness:
         chosen = harness.strip().lower()
-        if not _is_known_harness(chosen, resolved_home):
+        if chosen == "native-subagent":
+            native_subagent_harness = True
+            selected_harness: HarnessName = (
+                proj_defaults["harnesses"][0] if proj_defaults.get("harnesses") else "claude"
+            )
+        elif not _is_known_harness(chosen, resolved_home):
             allowed = ", ".join(ALL_HARNESSES)
             raise RecipeValidationError(
                 f"Unsupported harness {harness!r}; expected one of: {allowed}"
             )
-        selected_harness: HarnessName = chosen
+        else:
+            selected_harness = chosen
     elif proj_defaults.get("harnesses"):
         selected_harness = proj_defaults["harnesses"][0]
     else:
@@ -621,6 +643,7 @@ def _resolve_runtime_settings(
         "target_root": resolved_target,
         "agpkg_home": resolved_home,
         "harness": selected_harness,
+        "native_subagent_harness": native_subagent_harness,
         "model_profile": resolved_profile,
         "requested_sandbox": requested_sandbox,
         "effective_sandbox": effective_sandbox,
@@ -780,6 +803,8 @@ def _plan_steps(
         if isinstance(step, (AgentStep, WorkflowStep)):
             if step.harness is not None:
                 entry["harness"] = step.harness
+            if step.model is not None:
+                entry["model"] = step.model
             if step.model_profile is not None:
                 entry["model_profile"] = step.model_profile
             if step.fallback_harnesses:
@@ -857,18 +882,188 @@ def _plan_single_ref(
     return desc
 
 
+def _build_native_subagent_steps(
+    steps: list[FlowStep],
+    *,
+    default_harness: str,
+    default_model: str | None,
+    default_profile: str,
+    prev_dep: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build deterministic delegation steps for native host subagent orchestration."""
+    out: list[dict[str, Any]] = []
+    cur_dep = prev_dep
+    for step in steps:
+        deps = [cur_dep] if cur_dep else []
+        when_str = step.when.raw if step.when is not None else None
+        if isinstance(step, GateStep):
+            out.append(
+                {
+                    "id": step.id,
+                    "kind": "gate",
+                    "gate_op": step.ref.gate_op,
+                    "gate_args": list(step.ref.gate_args),
+                    "ref": step.ref.canonical,
+                    "depends_on": deps,
+                    "when": when_str,
+                    "instruction": f"Run deterministic gate {step.ref.canonical}",
+                }
+            )
+            cur_dep = step.id
+            continue
+        if isinstance(step, LoopStep):
+            children = _build_native_subagent_steps(
+                step.steps,
+                default_harness=default_harness,
+                default_model=default_model,
+                default_profile=default_profile,
+                prev_dep=cur_dep,
+            )
+            out.append(
+                {
+                    "id": step.id,
+                    "kind": "loop",
+                    "max_iters": step.max_iters,
+                    "until": step.until.raw,
+                    "when": when_str,
+                    "depends_on": deps,
+                    "steps": children,
+                    "instruction": (
+                        f"Iterate up to {step.max_iters}x until ({step.until.raw})"
+                    ),
+                }
+            )
+            cur_dep = step.id
+            continue
+        if isinstance(step, ParallelStep):
+            branches = _build_native_subagent_steps(
+                step.steps,
+                default_harness=default_harness,
+                default_model=default_model,
+                default_profile=default_profile,
+                prev_dep=cur_dep,
+            )
+            out.append(
+                {
+                    "id": step.id,
+                    "kind": "parallel",
+                    "max_concurrency": step.max_concurrency,
+                    "merge_strategy": step.merge_strategy,
+                    "fail_fast": step.fail_fast,
+                    "when": when_str,
+                    "depends_on": deps,
+                    "branches": branches,
+                    "instruction": (
+                        f"Fan out {len(branches)} branch subagents concurrently "
+                        f"(merge={step.merge_strategy})"
+                    ),
+                }
+            )
+            cur_dep = step.id
+            continue
+        if isinstance(step, ChainStep):
+            chain_items = [
+                {
+                    "sub_id": f"{step.id}-{idx}",
+                    "ref": r.canonical,
+                    "coord": r.coord_with_role or r.canonical,
+                    "role": r.role or "specialist",
+                    "model": default_model,
+                    "harness": default_harness,
+                    "model_profile": default_profile,
+                }
+                for idx, r in enumerate(step.refs, start=1)
+            ]
+            out.append(
+                {
+                    "id": step.id,
+                    "kind": "chain",
+                    "when": when_str,
+                    "depends_on": deps,
+                    "refs": chain_items,
+                    "instruction": "Execute chained specialist roles in sequence",
+                }
+            )
+            cur_dep = step.id
+            continue
+
+        assert isinstance(step, (AgentStep, WorkflowStep))
+        step_model = step.model or default_model
+        step_harness = step.harness or default_harness
+        step_profile = step.model_profile or default_profile
+        role_name = step.ref.role or step.ref.name or step.id
+        coord = step.ref.coord_with_role or step.ref.canonical
+        out.append(
+            {
+                "id": step.id,
+                "kind": step.kind,
+                "role": role_name,
+                "ref": step.ref.canonical,
+                "coord": coord,
+                "harness": step_harness,
+                "model": step_model,
+                "model_profile": step_profile,
+                "fallback_harnesses": list(step.fallback_harnesses),
+                "write_scopes": list(step.write_scopes),
+                "when": when_str,
+                "depends_on": deps,
+                "instruction": (
+                    f"Delegate step '{step.id}' ({coord}) as native subagent"
+                    + (f" using model '{step_model}'" if step_model else "")
+                ),
+            }
+        )
+        cur_dep = step.id
+    return out
+
+
+def _build_native_subagent_delegation_plan(
+    doc: FlowDocument,
+    *,
+    task: str,
+    settings: dict[str, Any],
+    model_override: str | None,
+    mode_info: dict[str, Any],
+    planned_hooks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "protocol": "agpkg.native-subagent/v1",
+        "execution_mode": "native-subagent",
+        "requested_mode": mode_info["requested_mode"],
+        "fallback_reason": mode_info.get("fallback_reason"),
+        "fallback_reason_en": mode_info.get("fallback_reason_en"),
+        "fallback_reason_zh": mode_info.get("fallback_reason_zh"),
+        "flow_name": doc.name,
+        "provenance": doc.provenance,
+        "task": task,
+        "default_harness": settings["harness"],
+        "default_model": model_override,
+        "default_model_profile": settings["model_profile"],
+        "steps": _build_native_subagent_steps(
+            doc.steps,
+            default_harness=str(settings["harness"]),
+            default_model=model_override,
+            default_profile=str(settings["model_profile"]),
+        ),
+        "hooks": planned_hooks,
+    }
+
+
 def plan_flow_run(
     flow_path_or_doc: str | Path | FlowDocument,
     *,
     target_root: Path,
     harness: str | None = None,
     model_profile: str | None = None,
+    model_override: str | None = None,
+    execution_mode: str | None = None,
     sandbox: str | None = None,
     agpkg_home: Path | None = None,
     recipes_dir: Path | None = None,
     max_depth: int = 5,
 ) -> dict[str, Any]:
     """Compute a side-effect-free dry-run plan for executing a composable FlowDocument."""
+    clean_model_override = _clean_model_override(model_override)
     settings = _resolve_runtime_settings(
         target_root=target_root,
         harness=harness,
@@ -884,6 +1079,18 @@ def plan_flow_run(
         recipes_dir=recipes_dir,
         max_depth=max_depth,
         registry=registry,
+    )
+    raw_mode = (
+        "native-subagent"
+        if settings.get("native_subagent_harness")
+        else (execution_mode if execution_mode is not None else doc.execution_mode)
+    )
+    mode_info = resolve_effective_execution_mode(
+        raw_mode,
+        harness=settings["harness"],
+        model_profile=settings["model_profile"],
+        agpkg_home=resolved_home,
+        workspace_root=settings["target_root"],
     )
 
     resolved_coords: list[str] = []
@@ -944,6 +1151,10 @@ def plan_flow_run(
         "agpkg_home": str(resolved_home),
         "project_manifest": settings["project_manifest"],
         "harness": settings["harness"],
+        "execution_mode": mode_info["requested_mode"],
+        "effective_execution_mode": mode_info["effective_mode"],
+        "execution_mode_info": mode_info,
+        "model_override": clean_model_override,
         "model_profile": settings["model_profile"],
         "requested_sandbox": settings["requested_sandbox"],
         "effective_sandbox": settings["effective_sandbox"],
@@ -977,6 +1188,8 @@ class _FlowExecState:
     judge_fn: JudgeFn | None
     baseline_commit: str
     last_safe_checkpoint: str
+    execution_mode: str = "cross-harness"
+    model_override: str | None = None
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
     rollbacks: list[dict[str, Any]] = field(default_factory=list)
     hook_events: list[dict[str, Any]] = field(default_factory=list)
@@ -1998,6 +2211,7 @@ def _default_execute_ref(
     child_run_id: str | None = None
     step_harness = str(ctx.get("harness") or state.harness)
     step_profile = str(ctx.get("model_profile") or state.model_profile)
+    step_model_override = ctx.get("model") or state.model_override
     reserved = _record_flow_child_run(
         state.agpkg_home, state.flow_run_id, pre_child_run_id, active=True
     )
@@ -2017,6 +2231,7 @@ def _default_execute_ref(
             task=step_task,
             harness=step_harness,
             model_profile=step_profile,
+            model_override=step_model_override,
             sandbox=state.requested_sandbox,
             auto_env=state.auto_env,
             keep_workspace=True,
@@ -2247,6 +2462,7 @@ def _execute_single_ref(
     current_iter: int,
     hook_id: str | None = None,
     step_harness: str | None = None,
+    step_model: str | None = None,
     step_model_profile: str | None = None,
     fallback_harnesses: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -2302,8 +2518,10 @@ def _execute_single_ref(
 
         prev_harness = state.harness
         prev_profile = state.model_profile
+        prev_model_override = state.model_override
         requested_nested_harness = step_harness or prev_harness
         nested_profile = step_model_profile or prev_profile
+        nested_model_override = step_model or prev_model_override
         nested_candidates: list[str] = [requested_nested_harness]
         for fb_h in fallback_harnesses:
             if fb_h not in nested_candidates:
@@ -2342,6 +2560,7 @@ def _execute_single_ref(
                         continue
                 state.harness = cand_harness
                 state.model_profile = nested_profile
+                state.model_override = nested_model_override
                 executed_nested_harness = cand_harness
                 nested_attempt_exc: Exception | None = None
                 try:
@@ -2425,6 +2644,7 @@ def _execute_single_ref(
         finally:
             state.harness = prev_harness
             state.model_profile = prev_profile
+            state.model_override = prev_model_override
             state.active_flow_stack.pop()
 
         nested_out: dict[str, Any] = {
@@ -2448,6 +2668,7 @@ def _execute_single_ref(
     # Curated agent: or workflow: execution inside the shared isolated workspace.
     primary_harness: str = step_harness or state.harness
     effective_profile: str = step_model_profile or state.model_profile
+    effective_model: str | None = step_model or state.model_override
     candidates: list[str] = [primary_harness]
     for fb_h in fallback_harnesses:
         if fb_h not in candidates:
@@ -2467,6 +2688,7 @@ def _execute_single_ref(
         "task": state.task,
         "harness": primary_harness,
         "requested_harness": primary_harness,
+        "model": effective_model,
         "model_profile": effective_profile,
         "sandbox": state.effective_sandbox,
         "iter": current_iter,
@@ -2528,6 +2750,21 @@ def _execute_single_ref(
                     exec_res = dict(raw_out)
                     if "ok" not in exec_res:
                         exec_res["ok"] = int(exec_res.get("returncode", 0)) == 0
+            elif cand_harness == "native-subagent":
+                exec_res = {
+                    "ok": True,
+                    "returncode": 0,
+                    "status": "NATIVE_SUBAGENT_FALLBACK",
+                    "executed_harness": "native-subagent",
+                    "model": effective_model,
+                    "delegation_step": {
+                        "id": step_id,
+                        "coord": resolved_ref.coord_with_role or resolved_ref.canonical,
+                        "role": resolved_ref.role or resolved_ref.name or step_id,
+                        "model": effective_model,
+                        "model_profile": effective_profile,
+                    },
+                }
             else:
                 exec_res = _default_execute_ref(resolved_ref, attempt_ctx, state)
         except (
@@ -2657,6 +2894,7 @@ def _execute_single_ref(
         "coord": resolved_ref.coord_with_role or resolved_ref.canonical,
         "requested_harness": primary_harness,
         "executed_harness": executed_harness,
+        "model": effective_model,
         "model_profile": effective_profile,
         "returncode": rc,
         "checkpoint": cp_sha_step,
@@ -3102,6 +3340,7 @@ def _execute_flow_steps(
 
         assert isinstance(step, (AgentStep, WorkflowStep, GateStep))
         step_h = step.harness if isinstance(step, (AgentStep, WorkflowStep)) else None
+        step_m = step.model if isinstance(step, (AgentStep, WorkflowStep)) else None
         step_p = step.model_profile if isinstance(step, (AgentStep, WorkflowStep)) else None
         step_fb = step.fallback_harnesses if isinstance(step, (AgentStep, WorkflowStep)) else ()
         _emit_flow_event(
@@ -3111,6 +3350,7 @@ def _execute_flow_steps(
             kind=step.kind,
             ref=step.ref.canonical,
             requested_harness=step_h or state.harness,
+            model=step_m or state.model_override,
             model_profile=step_p or state.model_profile,
         )
         res = _execute_single_ref(
@@ -3121,6 +3361,7 @@ def _execute_flow_steps(
             depth=depth,
             current_iter=current_iter,
             step_harness=step_h,
+            step_model=step_m,
             step_model_profile=step_p,
             fallback_harnesses=step_fb,
         )
@@ -3191,6 +3432,8 @@ def _clone_branch_state(
         judge_fn=state.judge_fn,
         baseline_commit=base_commit,
         last_safe_checkpoint=base_commit,
+        execution_mode=state.execution_mode,
+        model_override=state.model_override,
         checkpoints=[{"label": "parallel-base", "commit": base_commit}],
         active_freeze_manifest=None,
         inherited_freeze_manifests=inherited,
@@ -3463,6 +3706,7 @@ def _execute_parallel_step(
             else:
                 assert isinstance(b_step, (AgentStep, WorkflowStep, GateStep))
                 step_h = b_step.harness if isinstance(b_step, (AgentStep, WorkflowStep)) else None
+                step_m = b_step.model if isinstance(b_step, (AgentStep, WorkflowStep)) else None
                 step_p = (
                     b_step.model_profile
                     if isinstance(b_step, (AgentStep, WorkflowStep))
@@ -3486,6 +3730,7 @@ def _execute_parallel_step(
                     depth=depth,
                     current_iter=current_iter,
                     step_harness=step_h,
+                    step_model=step_m,
                     step_model_profile=step_p,
                     fallback_harnesses=step_fb,
                 )
@@ -3780,6 +4025,8 @@ def execute_flow(
     task: str = "",
     harness: str | None = None,
     model_profile: str | None = None,
+    model_override: str | None = None,
+    execution_mode: str | None = None,
     sandbox: str | None = None,
     auto_env: bool = False,
     keep_workspace: bool = False,
@@ -3797,12 +4044,15 @@ def execute_flow(
     if timeout_s <= 0:
         raise AgpkgError(f"Timeout must be > 0 seconds, got {timeout_s}")
 
+    clean_model_override = _clean_model_override(model_override)
     if dry_run:
         return plan_flow_run(
             flow_path_or_doc,
             target_root=target_root,
             harness=harness,
             model_profile=model_profile,
+            model_override=clean_model_override,
+            execution_mode=execution_mode,
             sandbox=sandbox,
             agpkg_home=agpkg_home,
             recipes_dir=recipes_dir,
@@ -3836,13 +4086,107 @@ def execute_flow(
         registry=registry,
     )
 
+    raw_mode = (
+        "native-subagent"
+        if settings.get("native_subagent_harness")
+        else (execution_mode if execution_mode is not None else doc.execution_mode)
+    )
+    mode_info = resolve_effective_execution_mode(
+        raw_mode,
+        harness=settings["harness"],
+        model_profile=settings["model_profile"],
+        agpkg_home=resolved_home,
+        workspace_root=resolved_target,
+    )
+    effective_mode = str(mode_info["effective_mode"])
+
     ensure_agpkg_layout(resolved_home)
     flow_run_id = validate_run_id(run_id) if run_id else _generate_flow_run_id(doc.name)
     run_dir = run_dir_for(flow_run_id, resolved_home)
     if (run_dir / "flow_report.json").exists():
         raise AgpkgError(f"Flow run already exists: {flow_run_id!r}")
     run_dir.mkdir(parents=True, exist_ok=True)
+    flow_recipe_label = str(flow_path) if flow_path is not None else f"inline://{doc.name}"
 
+    has_model_steps = any(ref.primitive != "tool" for ref in doc.all_refs())
+    use_native_fallback = step_executor is None and (
+        raw_mode == "native-subagent"
+        or (
+            effective_mode == "native-subagent"
+            and has_model_steps
+            and execute_agent_run is _ORCHESTRATOR_EXECUTE_AGENT_RUN
+        )
+    )
+    if use_native_fallback:
+        dry_plan = plan_flow_run(
+            doc,
+            target_root=resolved_target,
+            harness=harness,
+            model_profile=settings["model_profile"],
+            model_override=clean_model_override,
+            execution_mode=mode_info["requested_mode"],
+            sandbox=sandbox,
+            agpkg_home=resolved_home,
+            recipes_dir=recipes_dir,
+            max_depth=max_depth,
+        )
+        delegation_protocol = _build_native_subagent_delegation_plan(
+            doc,
+            task=task,
+            settings=settings,
+            model_override=clean_model_override,
+            mode_info=mode_info,
+            planned_hooks=dry_plan["hooks"],
+        )
+        fallback_result: dict[str, Any] = {
+            "ok": True,
+            "dry_run": False,
+            "flow_run_id": flow_run_id,
+            "status": "NATIVE_SUBAGENT_FALLBACK",
+            "execution_mode": "native-subagent",
+            "requested_execution_mode": mode_info["requested_mode"],
+            "execution_mode_info": mode_info,
+            "fallback_reason": mode_info.get("fallback_reason"),
+            "fallback_reason_en": mode_info.get("fallback_reason_en"),
+            "fallback_reason_zh": mode_info.get("fallback_reason_zh"),
+            "name": doc.name,
+            "provenance": doc.provenance,
+            "flow_path": str(flow_path) if flow_path is not None else None,
+            "target_root": str(resolved_target),
+            "agpkg_home": str(resolved_home),
+            "workspace_dir": str(resolved_target),
+            "keep_workspace": True,
+            "cleaned_up": False,
+            "harness": settings["harness"],
+            "model_override": clean_model_override,
+            "model_profile": settings["model_profile"],
+            "effective_sandbox": settings["effective_sandbox"],
+            "steps": dry_plan["steps"],
+            "hooks": dry_plan["hooks"],
+            "delegation_protocol": delegation_protocol,
+            "duration_s": round(time.monotonic() - t0, 4),
+        }
+        report_path = run_dir / "flow_report.json"
+        validate_run_artifact_path(report_path, run_dir, label="flow report")
+        write_redacted_json(report_path, fallback_result)
+        report_path_str = str(report_path)
+        fallback_result["report_path"] = report_path_str
+        _persist_flow_run_state(
+            flow_run_id=flow_run_id,
+            agpkg_home=resolved_home,
+            flow_name=doc.name,
+            recipe_path=flow_recipe_label,
+            target_root=resolved_target,
+            workspace_dir=resolved_target,
+            worktree_branch=None,
+            harness=settings["harness"],
+            model_profile=settings["model_profile"],
+            sandbox=settings["effective_sandbox"],
+            status=RunStatus.COMPLETED,
+            report_path=report_path_str,
+            cleaned=False,
+        )
+        return fallback_result
     workspace_dir, worktree_branch = prepare_workspace(
         target_repo=resolved_target,
         run_dir=run_dir,
@@ -3850,7 +4194,6 @@ def execute_flow(
         run_id=flow_run_id,
     )
 
-    flow_recipe_label = str(flow_path) if flow_path is not None else f"inline://{doc.name}"
     _persist_flow_run_state(
         flow_run_id=flow_run_id,
         agpkg_home=resolved_home,
@@ -3891,6 +4234,8 @@ def execute_flow(
             judge_fn=judge_fn,
             baseline_commit=baseline_commit,
             last_safe_checkpoint=baseline_commit,
+            execution_mode=effective_mode,
+            model_override=clean_model_override,
             checkpoints=[{"label": "baseline", "commit": baseline_commit}],
             active_flow_stack=[flow_path] if flow_path is not None else [],
             registry=registry,
@@ -3972,6 +4317,10 @@ def execute_flow(
                 "workspace_dir": str(workspace_dir),
                 "keep_workspace": keep_workspace,
                 "harness": settings["harness"],
+                "execution_mode": effective_mode,
+                "requested_execution_mode": mode_info["requested_mode"],
+                "execution_mode_info": mode_info,
+                "model_override": clean_model_override,
                 "model_profile": settings["model_profile"],
                 "effective_sandbox": settings["effective_sandbox"],
                 "baseline_commit": baseline_commit,

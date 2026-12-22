@@ -21,7 +21,12 @@ import pytest
 from agpkg.errors import AgpkgError, RecipeValidationError, RunStateError
 from agpkg.flow.html_compiler import compile_flow_html, decompile_flow_html
 from agpkg.flow.parser import format_flow_md, load_flow_md, parse_flow_md
-from agpkg.flow.runtime import _probe_harness_available, _resolve_runtime_settings, execute_flow
+from agpkg.flow.runtime import (
+    _probe_harness_available,
+    _resolve_runtime_settings,
+    execute_flow,
+    plan_flow_run,
+)
 from agpkg.flow.schema import FlowDocument, FlowRef
 from agpkg.harnesses import get_isolated_harness_bin_dir, provision_isolated_harness
 from agpkg.run_control import (
@@ -1035,6 +1040,7 @@ harnesses: [claude]
                     id="s1",
                     ref=parse_flow_ref("[agent] build::local::coder::main"),
                     harness="codex",
+                    model="cursor/gpt-6.3-astra@1m",
                     model_profile="fast",
                     fallback_harnesses=["claude"],
                     write_scopes=["src/**"],
@@ -1078,6 +1084,7 @@ const step = {
     tool_kind: null
   },
   harness: "codex",
+  model: "cursor/gpt-6.3-astra@1m",
   model_profile: "fast",
   fallback_harnesses: ["claude"],
   write_scopes: ["src/**"],
@@ -1087,6 +1094,7 @@ const newId = "s1";
 const newWhen = null;
 const refPicker = { getParsedRef: () => parseFlowRefJS("[tool] gate::verify(pytest)") };
 const harnessInput = { value: "codex" };
+const modelInput = { value: "cursor/gpt-6.3-astra@1m" };
 const profileInput = { value: "fast" };
 const fallbackInput = { value: "claude" };
 const scopesInput = { value: "src/**" };
@@ -1098,7 +1106,13 @@ const scopesInput = { value: "src/**" };
         out_json = subprocess.check_output([node, str(js_check)], text=True)
         updated_step = json.loads(out_json)
         assert updated_step["kind"] == "gate"
-        for forbidden_key in ("harness", "model_profile", "fallback_harnesses", "write_scopes"):
+        for forbidden_key in (
+            "harness",
+            "model",
+            "model_profile",
+            "fallback_harnesses",
+            "write_scopes",
+        ):
             assert forbidden_key not in updated_step
         doc_html_payload = doc_html.model_dump(mode="json")
         doc_html_payload["steps"] = [updated_step]
@@ -1384,3 +1398,161 @@ harnesses: [claude]
         cleaned=False,
     )
     assert load_run_state(app_rid, agpkg_home=agpkg_home).workspace_cleaned is True
+
+
+def test_v5_dual_execution_mode_model_routing_and_native_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agpkg.flow.schema import AgentStep, parse_flow_ref
+
+    repo = _init_sample_repo(tmp_path, "dual-mode-repo")
+    agpkg_home = tmp_path / "agpkg-home"
+
+    # 1. Schema & parser validation for execution_mode + per-step model
+    flow_md = (
+        "---\n"
+        "agpkg_flow: 1\n"
+        "name: dual-mode-flow\n"
+        "provenance: build::local::test::main\n"
+        "harnesses: [claude, codex]\n"
+        "execution_mode: native-subagent\n"
+        "---\n\n"
+        "# dual-mode-flow\n\n"
+        "## Flow\n"
+        "1. **plan**: `[agent] plan::local::brainstorm::main` "
+        "(harness: claude, model: cursor/gpt-6.3-astra@1m)\n"
+        "2. **code**: `[agent] build::local::coder::main` "
+        "(harness: codex, scope: [src/**])\n"
+        "3. `[tool] gate::verify`\n"
+    )
+    doc = parse_flow_md(flow_md)
+    assert doc.execution_mode == "native-subagent"
+    assert isinstance(doc.steps[0], AgentStep)
+    assert doc.steps[0].model == "cursor/gpt-6.3-astra@1m"
+    assert isinstance(doc.steps[1], AgentStep)
+    assert doc.steps[1].model is None
+
+    formatted = format_flow_md(doc)
+    assert "execution_mode: native-subagent\n" in formatted
+    assert "model: cursor/gpt-6.3-astra@1m" in formatted
+    assert parse_flow_md(formatted) == doc
+
+    # Default execution_mode="auto" is omitted cleanly from frontmatter for byte-for-byte compat
+    auto_doc = parse_flow_md(
+        "---\nagpkg_flow: 1\nname: auto-flow\n---\n\n## Flow\n"
+        "1. `[agent] build::local::coder::main`\n"
+    )
+    assert auto_doc.execution_mode == "auto"
+    assert "execution_mode:" not in format_flow_md(auto_doc)
+
+    # Reject invalid model names & raw secrets (and disallow model on gates)
+    for bad_model in (
+        "",
+        "   ",
+        "bad model",
+        "-leading-dash",
+        "line\nbreak",
+        "sk-ant-api03-SECRETTOKEN123456",
+        "ghp_secretvalue123456789",
+        "AIzaSyDummyGoogleKey12345",
+    ):
+        with pytest.raises((ValueError, RecipeValidationError)):
+            AgentStep(
+                id="bad",
+                ref=parse_flow_ref("[agent] build::local::coder::main"),
+                model=bad_model,
+            )
+
+    with pytest.raises(RecipeValidationError, match="Gate step"):
+        parse_flow_md(
+            "---\nagpkg_flow: 1\nname: bad-gate\n---\n\n## Flow\n"
+            "1. `[tool] gate::verify` (model: cursor/gpt-6.3-astra@1m)\n"
+        )
+
+    # 2. plan_flow_run exposes execution_mode, effective_execution_mode, model_override & step model
+    plan = plan_flow_run(
+        doc,
+        target_root=repo,
+        model_override="ollama/qwen2.5:32b",
+        agpkg_home=agpkg_home,
+    )
+    assert plan["execution_mode"] == "native-subagent"
+    assert plan["effective_execution_mode"] == "native-subagent"
+    assert plan["model_override"] == "ollama/qwen2.5:32b"
+    assert plan["steps"][0]["model"] == "cursor/gpt-6.3-astra@1m"
+
+    with pytest.raises(RecipeValidationError, match="Invalid model|secret"):
+        execute_flow(
+            doc,
+            target_root=repo,
+            model_override="sk-secret-value-should-fail",
+            agpkg_home=agpkg_home,
+        )
+
+    # 3. execute_flow with step_executor propagates step.model or flow-level model_override
+    seen_models: list[tuple[str, str | None]] = []
+
+    def model_probe_exec(ref: FlowRef, ctx: dict[str, Any]) -> dict[str, Any]:
+        seen_models.append((str(ctx["step_id"]), ctx.get("model")))
+        return {"ok": True, "returncode": 0}
+
+    exec_res = execute_flow(
+        doc,
+        target_root=repo,
+        sandbox="none",
+        model_override="claude-sonnet-4-6",
+        step_executor=model_probe_exec,
+        agpkg_home=agpkg_home,
+    )
+    assert exec_res["ok"] is True
+    assert exec_res["model_override"] == "claude-sonnet-4-6"
+    assert seen_models == [
+        ("plan", "cursor/gpt-6.3-astra@1m"),
+        ("code", "claude-sonnet-4-6"),
+    ]
+    assert exec_res["steps"][0]["model"] == "cursor/gpt-6.3-astra@1m"
+    assert exec_res["steps"][1]["model"] == "claude-sonnet-4-6"
+
+    # 4. Native-subagent fallback returns structured protocol without external CLI/API
+    for env_var in (
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENCODE_API_KEY",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+    monkeypatch.setattr("agpkg.quickstart.shutil.which", lambda _name, **_kw: None)
+
+    native_res = execute_flow(
+        doc,
+        target_root=repo,
+        task="Implement dual mode",
+        model_override="cursor/gemini-4-neon@300k",
+        agpkg_home=agpkg_home,
+    )
+    assert native_res["ok"] is True
+    assert native_res["status"] == "NATIVE_SUBAGENT_FALLBACK"
+    assert native_res["execution_mode"] == "native-subagent"
+    proto = native_res["delegation_protocol"]
+    assert proto["protocol"] == "agpkg.native-subagent/v1"
+    assert proto["steps"][0]["model"] == "cursor/gpt-6.3-astra@1m"
+    assert proto["steps"][1]["model"] == "cursor/gemini-4-neon@300k"
+    assert proto["steps"][1]["write_scopes"] == ["src/**"]
+    assert proto["steps"][2]["kind"] == "gate"
+
+    # Auto mode also falls back cleanly to NATIVE_SUBAGENT_FALLBACK when no API/CLI is present
+    auto_res = execute_flow(
+        auto_doc,
+        target_root=repo,
+        task="Auto fallback check",
+        agpkg_home=agpkg_home,
+    )
+    assert auto_res["ok"] is True
+    assert auto_res["status"] == "NATIVE_SUBAGENT_FALLBACK"
+    assert auto_res["execution_mode"] == "native-subagent"
+    assert auto_res["requested_execution_mode"] == "auto"
+    assert auto_res["fallback_reason_zh"]
+    assert auto_res["fallback_reason_en"]

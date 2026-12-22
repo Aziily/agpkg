@@ -840,3 +840,209 @@ def test_orchestrator_pid_failure_reaps_proc_isolated_home_and_bridge_aliases(
     assert reattach_res.exit_code != 0
     assert "CANCELLED" in reattach_res.output
     _ = signal.SIGTERM
+
+
+def test_execution_mode_resolution_auto_isolate_cli_and_catalog_security(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from agpkg.errors import RecipeValidationError
+    from agpkg.orchestrator import resolve_effective_execution_mode
+    from agpkg.profiles import add_profile
+
+    agpkg_home = tmp_path / "agpkg-home"
+    host_home = tmp_path / "host-home"
+    trusted_bin = tmp_path / "trusted-bin"
+    host_home.mkdir()
+    trusted_bin.mkdir()
+    create_mock_harness_script(trusted_bin / "claude", version_stdout="claude 1.0")
+
+    monkeypatch.setenv("HOME", str(host_home))
+    monkeypatch.setenv("AGPKG_HOME", str(agpkg_home))
+    monkeypatch.setenv("PATH", f"{trusted_bin}{os.pathsep}/usr/bin:/bin")
+    for env_key in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # 1) `resolve_effective_execution_mode` falls back to native-subagent when no API configured.
+    no_api = resolve_effective_execution_mode(
+        "auto",
+        harness="claude",
+        model_profile="default",
+        agpkg_home=agpkg_home,
+    )
+    assert no_api["effective_mode"] == "native-subagent"
+    assert no_api["has_configured_api"] is False
+    assert "native-subagent" in no_api["fallback_reason"]
+
+    # With active profile + key + trusted harness -> cross-harness!
+    add_profile(
+        "magpie",
+        provider="openai-compatible",
+        base_url="http://127.0.0.1:18080/v1",
+        api_key_env="MAGPIE_API_KEY",
+        fast_model="m-fast",
+        balanced_model="m-bal",
+        strong_model="m-strong",
+        agpkg_home=agpkg_home,
+    )
+    monkeypatch.setenv("MAGPIE_API_KEY", "sk-magpie-live-123456")
+    with_api = resolve_effective_execution_mode(
+        "auto",
+        harness="claude",
+        model_profile="magpie",
+        agpkg_home=agpkg_home,
+    )
+    assert with_api["effective_mode"] == "cross-harness"
+    assert with_api["has_configured_api"] is True
+    assert with_api["harness_available"] is True
+    assert with_api["fallback_reason"] == ""
+
+    # Missing target harness falls back cleanly under auto.
+    missing_h = resolve_effective_execution_mode(
+        "auto",
+        harness="opencode",
+        model_profile="magpie",
+        agpkg_home=agpkg_home,
+    )
+    assert missing_h["effective_mode"] == "native-subagent"
+    assert missing_h["harness_available"] is False
+
+    # Explicit native-subagent overrides even when API & harness are present.
+    explicit_native = resolve_effective_execution_mode(
+        "native-subagent",
+        harness="claude",
+        model_profile="magpie",
+        agpkg_home=agpkg_home,
+    )
+    assert explicit_native["effective_mode"] == "native-subagent"
+
+    with pytest.raises(RecipeValidationError, match="Unsupported execution_mode"):
+        resolve_effective_execution_mode("bogus", agpkg_home=agpkg_home)
+
+    # 2) `agpkg harness isolate --all --json` is idempotent and rejects name + --all.
+    iso_all = CLI_RUNNER.invoke(app, ["harness", "isolate", "--all", "--json"])
+    assert iso_all.exit_code == 0, iso_all.output
+    iso_data = json.loads(iso_all.output)
+    assert iso_data["ok"] is True
+    assert iso_data["isolated"] == ["claude-local"]
+
+    iso_again = CLI_RUNNER.invoke(app, ["harness", "isolate", "--all", "--json"])
+    assert iso_again.exit_code == 0, iso_again.output
+    assert json.loads(iso_again.output)["skipped_existing"] == ["claude-local"]
+
+    iso_conflict = CLI_RUNNER.invoke(app, ["harness", "isolate", "foo", "--all", "--json"])
+    assert iso_conflict.exit_code != 0
+
+    # 3) `agpkg dispatch --model`, `flow run --execution-mode/--model`, and `render/sync` guards.
+    captured_dispatch: dict[str, object] = {}
+
+    def _fake_dispatch(**kwargs: object) -> dict[str, object]:
+        captured_dispatch.update(kwargs)
+        return {
+            "ok": True,
+            "run_id": "subagent-mock-1",
+            "harness": "claude",
+            "mode": "readonly",
+            "status": "COMPLETED",
+            "resolved_model": kwargs.get("model_override"),
+            "cleaned": True,
+            "summary": "ok",
+            "changed_files": [],
+        }
+
+    monkeypatch.setattr("agpkg.cli.dispatch_subagent", _fake_dispatch)
+    disp_res = CLI_RUNNER.invoke(
+        app,
+        ["dispatch", "--task", "check", "--model", "magpie/deepseek-r1", "--json"],
+    )
+    assert disp_res.exit_code == 0, disp_res.output
+    assert captured_dispatch.get("model_override") == "magpie/deepseek-r1"
+
+    repo = _init_repo(tmp_path, "cli-v2-repo")
+    flow_file = repo / "demo.flow.md"
+    flow_file.write_text("---\nname: cli-v2\n---\n\n## Flow\n\n1. `[tool] gate::verify`\n", "utf-8")
+
+    bad_lang = CLI_RUNNER.invoke(app, ["flow", "render", str(flow_file), "--lang", "fr"])
+    assert bad_lang.exit_code != 0
+
+    bad_mode = CLI_RUNNER.invoke(
+        app,
+        ["flow", "run", str(flow_file), "--target", str(repo), "--execution-mode", "bad", "--json"],
+    )
+    assert bad_mode.exit_code != 0
+
+    # Secret-bearing --catalog-json and symlinked --catalog-json must be refused.
+    secret_cat = tmp_path / "secret-catalog.json"
+    secret_cat.write_text(
+        json.dumps({"harnesses": ["claude"], "models": ["sk-rawsecret123456789"], "profiles": []}),
+        encoding="utf-8",
+    )
+    bad_cat = CLI_RUNNER.invoke(
+        app, ["flow", "render", str(flow_file), "--catalog-json", str(secret_cat)]
+    )
+    assert bad_cat.exit_code != 0
+    assert "sk-rawsecret123456789" not in bad_cat.output
+
+    valid_cat = tmp_path / "valid-catalog.json"
+    valid_cat.write_text(
+        json.dumps(
+            {
+                "harnesses": ["claude-local", "dsh-local"],
+                "models": ["magpie/deepseek-v4-pro", "magpie/claude-sonnet-4-6"],
+                "profiles": ["magpie", "default"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    sym_cat = tmp_path / "sym-catalog.json"
+    sym_cat.symlink_to(valid_cat)
+    bad_sym_cat = CLI_RUNNER.invoke(
+        app, ["flow", "sync", "--target", str(repo), "--catalog-json", str(sym_cat), "--json"]
+    )
+    assert bad_sym_cat.exit_code != 0
+
+    # Clean render & sync with --lang zh|en and valid non-secret --catalog-json succeed.
+    rendered_out = tmp_path / "out.html"
+    ok_render = CLI_RUNNER.invoke(
+        app,
+        [
+            "flow",
+            "render",
+            str(flow_file),
+            "-o",
+            str(rendered_out),
+            "--lang",
+            "en",
+            "--catalog-json",
+            str(valid_cat),
+        ],
+    )
+    assert ok_render.exit_code == 0, ok_render.output
+    assert rendered_out.is_file()
+
+    ok_sync = CLI_RUNNER.invoke(
+        app,
+        [
+            "flow",
+            "sync",
+            "--target",
+            str(repo),
+            "--lang",
+            "zh",
+            "--catalog-json",
+            str(valid_cat),
+            "--json",
+        ],
+    )
+    assert ok_sync.exit_code == 0, ok_sync.output
+    assert json.loads(ok_sync.output)["ok"] is True
