@@ -1,0 +1,287 @@
+"""Unit tests for cross-AGPKG_HOME inspection and secret-safe import (home_sync)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agpkg.errors import AgpkgError, RecipeValidationError
+from agpkg.harnesses import CustomHarnessSpec, register_custom_harness
+from agpkg.home_sync import import_agpkg_home, inspect_agpkg_home
+from agpkg.paths import atomic_write_private_text
+from agpkg.profiles import add_profile, list_profiles, load_profiles_store, use_profile
+
+
+def _build_standalone_source_home(tmp_path: Path) -> Path:
+    src_home = tmp_path / "src-agpkg"
+    (src_home / "envs" / "research-opt").mkdir(parents=True, mode=0o700)
+    (src_home / "envs" / "research-opt" / "agpkg.toml").write_text(
+        'name = "research-opt"\nversion = "1.0.0"\n',
+        encoding="utf-8",
+    )
+    (src_home / "envs" / "research-opt" / "run.sh").write_text(
+        "#!/bin/sh\necho env-ok\n",
+        encoding="utf-8",
+    )
+    os.chmod(src_home / "envs" / "research-opt" / "run.sh", 0o755)
+
+    # Non-secret profile + active selection
+    add_profile(
+        "magpie",
+        provider="openai-compatible",
+        base_url="https://vps.example.invalid/magpie/v1",
+        api_key_env="MAGPIE_API_KEY",
+        fast_model="cursor/gemini-4-neon@300k",
+        balanced_model="cursor/gpt-6.3-astra@1m",
+        strong_model="cursor/gpt-6.3-astra@1m",
+        agpkg_home=src_home,
+    )
+    use_profile("magpie", agpkg_home=src_home)
+
+    # Isolated harness dsh/{pkg,bin,home} + internal npm-style relative symlink + auth token in home
+    h_dir = src_home / "harnesses" / "dsh"
+    pkg_dir = h_dir / "pkg"
+    pkg_target = pkg_dir / "node_modules" / "@deepseek-ai" / "dsh" / "bin"
+    pkg_dot_bin = pkg_dir / "node_modules" / ".bin"
+    bin_dir = h_dir / "bin"
+    home_dir = h_dir / "home"
+    for d in (pkg_target, pkg_dot_bin, bin_dir, home_dir):
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+
+    cli_js = pkg_target / "dsh-cli.sh"
+    cli_js.write_text("#!/bin/sh\necho \"STANDALONE_DSH_OK:$0\"\n", encoding="utf-8")
+    os.chmod(cli_js, 0o755)
+    # Typical npm relative symlink inside node_modules/.bin
+    os.symlink("../@deepseek-ai/dsh/bin/dsh-cli.sh", pkg_dot_bin / "dsh")
+
+    wrapper = bin_dir / "dsh"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f'exec "{src_home}/harnesses/dsh/pkg/node_modules/.bin/dsh" "$@"\n',
+        encoding="utf-8",
+    )
+    os.chmod(wrapper, 0o700)
+
+    # Sensitive credential / session cache inside source home/ that MUST NEVER be copied
+    (home_dir / ".auth.json").write_text(
+        json.dumps({"token": "sk-source-session-secret-must-not-copy"}),
+        encoding="utf-8",
+    )
+    os.chmod(home_dir / ".auth.json", 0o600)
+
+    register_custom_harness(
+        CustomHarnessSpec(
+            name="dsh-local",
+            isolation_mode="persistent-local",
+            base_harness="dsh",
+            binary=str(wrapper),
+            argv_template=["run", "{prompt}"],
+            auth_env_vars=["DEEPSEEK_API_KEY"],
+            env_overrides={"DSH_ROOT_REF": f"{src_home}/harnesses/dsh/pkg"},
+        ),
+        agpkg_home=src_home,
+    )
+    return src_home
+
+
+def test_inspect_and_import_agpkg_home_self_contained_and_no_secret_copy(tmp_path: Path) -> None:
+    src_home = _build_standalone_source_home(tmp_path)
+    tgt_home = tmp_path / "deepstudio-agpkg"
+
+    missing_info = inspect_agpkg_home(tgt_home)
+    assert missing_info["exists"] is False
+    assert missing_info["envs"] == []
+
+    info = inspect_agpkg_home(src_home)
+    assert info["exists"] is True
+    assert info["envs"] == ["research-opt"]
+    assert info["harnesses"] == ["dsh-local"]
+    assert info["isolated_binaries"] == ["dsh"]
+    assert info["profiles"] == ["magpie"]
+    assert info["active_profile"] == "magpie"
+    assert "sk-source-session-secret-must-not-copy" not in json.dumps(info)
+
+    res = import_agpkg_home(src_home, tgt_home)
+    assert res["ok"] is True
+    assert res["imported"] == {
+        "profiles": ["magpie"],
+        "harnesses": ["dsh-local"],
+        "envs": ["research-opt"],
+    }
+    assert res["skipped"] == {"profiles": [], "harnesses": [], "envs": []}
+
+    # Verify permissions: 0600 stores, 0700 dirs & wrapper
+    assert stat.S_IMODE((tgt_home / "profiles.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tgt_home / "harnesses.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tgt_home / "harnesses" / "dsh" / "bin" / "dsh").stat().st_mode) == 0o700
+
+    # Verify home/ credentials were NEVER copied and target home/ is clean empty isolation tree
+    assert not (tgt_home / "harnesses" / "dsh" / "home" / ".auth.json").exists()
+    assert (tgt_home / "harnesses" / "dsh" / "home" / ".xdg" / "config").is_dir()
+
+    # Verify paths inside harnesses.json & bin wrapper point strictly to tgt_home, not src_home
+    tgt_h_json = json.loads((tgt_home / "harnesses.json").read_text(encoding="utf-8"))
+    dsh_spec = tgt_h_json["harnesses"]["dsh-local"]
+    expected_bin = f"{tgt_home.resolve()}/harnesses/dsh/bin/dsh"
+    assert dsh_spec["binary"] == expected_bin
+    assert dsh_spec["env_overrides"]["DSH_ROOT_REF"] == (
+        f"{tgt_home.resolve()}/harnesses/dsh/pkg"
+    )
+    wrapper_text = (tgt_home / "harnesses" / "dsh" / "bin" / "dsh").read_text(encoding="utf-8")
+    assert str(src_home.resolve()) not in wrapper_text
+    assert str(tgt_home.resolve()) in wrapper_text
+
+    # Verify profile imported & active_profile inherited cleanly
+    tgt_profiles = load_profiles_store(tgt_home)
+    assert tgt_profiles.active_profile == "magpie"
+    assert tgt_profiles.profiles["magpie"].fast_model == "cursor/gemini-4-neon@300k"
+
+    # Delete source_home completely -> imported bin/dsh MUST still execute cleanly!
+    shutil.rmtree(src_home)
+    assert not src_home.exists()
+    proc = subprocess.run(
+        [expected_bin],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "STANDALONE_DSH_OK:" in proc.stdout
+    assert (tgt_home / "envs" / "research-opt" / "agpkg.toml").is_file()
+
+
+def test_import_agpkg_home_overwrite_vs_skip_and_active_profile_preservation(
+    tmp_path: Path,
+) -> None:
+    src_home = _build_standalone_source_home(tmp_path)
+    tgt_home = tmp_path / "tgt-agpkg"
+
+    # Pre-seed target with existing items & custom active profile
+    add_profile(
+        "magpie",
+        provider="openai-compatible",
+        fast_model="old-fast",
+        balanced_model="old-bal",
+        strong_model="old-str",
+        agpkg_home=tgt_home,
+    )
+    add_profile(
+        "local-custom",
+        provider="deepseek",
+        fast_model="deepseek-chat",
+        balanced_model="deepseek-chat",
+        strong_model="deepseek-reasoner",
+        agpkg_home=tgt_home,
+    )
+    use_profile("local-custom", agpkg_home=tgt_home)
+    (tgt_home / "envs" / "research-opt").mkdir(parents=True, mode=0o700)
+    (tgt_home / "envs" / "research-opt" / "marker.txt").write_text("keep-me", encoding="utf-8")
+
+    # overwrite=False skips collisions and preserves non-default target active_profile
+    res_skip = import_agpkg_home(src_home, tgt_home, overwrite=False)
+    assert res_skip["skipped"]["profiles"] == ["magpie"]
+    assert res_skip["skipped"]["envs"] == ["research-opt"]
+    assert res_skip["imported"]["harnesses"] == ["dsh-local"]
+    assert load_profiles_store(tgt_home).active_profile == "local-custom"
+    assert load_profiles_store(tgt_home).profiles["magpie"].fast_model == "old-fast"
+    assert (tgt_home / "envs" / "research-opt" / "marker.txt").read_text(
+        encoding="utf-8"
+    ) == "keep-me"
+
+    # Second run skips dsh-local too when overwrite=False
+    res_skip2 = import_agpkg_home(src_home, tgt_home, include=("harnesses",), overwrite=False)
+    assert res_skip2["skipped"]["harnesses"] == ["dsh-local"]
+    assert res_skip2["imported"]["harnesses"] == []
+
+    # overwrite=True updates collided entries while preserving non-default target active_profile
+    res_ow = import_agpkg_home(src_home, tgt_home, overwrite=True)
+    assert res_ow["imported"] == {
+        "profiles": ["magpie"],
+        "harnesses": ["dsh-local"],
+        "envs": ["research-opt"],
+    }
+    assert (
+        load_profiles_store(tgt_home).profiles["magpie"].fast_model
+        == "cursor/gemini-4-neon@300k"
+    )
+    assert load_profiles_store(tgt_home).active_profile == "local-custom"
+    assert not (tgt_home / "envs" / "research-opt" / "marker.txt").exists()
+    assert (tgt_home / "envs" / "research-opt" / "agpkg.toml").is_file()
+    assert list_profiles(tgt_home)["active_profile"] == "local-custom"
+
+
+def test_home_sync_rejects_symlinks_home_self_import_and_raw_secrets(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real-src"
+    real_dir.mkdir(mode=0o700)
+    sym_dir = tmp_path / "sym-src"
+    sym_dir.symlink_to(real_dir)
+
+    with pytest.raises(AgpkgError, match="symlink"):
+        inspect_agpkg_home(sym_dir)
+    with pytest.raises(AgpkgError, match="user home"):
+        inspect_agpkg_home(Path.home())
+
+    with pytest.raises(AgpkgError, match="does not exist"):
+        import_agpkg_home(tmp_path / "missing", tmp_path / "tgt")
+    with pytest.raises(AgpkgError, match="self-import"):
+        import_agpkg_home(real_dir, real_dir)
+    with pytest.raises(AgpkgError, match="nested"):
+        import_agpkg_home(real_dir, real_dir / "nested")
+    with pytest.raises(AgpkgError, match="user home"):
+        import_agpkg_home(real_dir, Path.home())
+    with pytest.raises(RecipeValidationError, match="Unknown import section"):
+        import_agpkg_home(real_dir, tmp_path / "tgt", include=("tokens",))
+
+    # Reject symlink escaping source env boundary atomically (no half-copied env)
+    outside = tmp_path / "outside-secret.txt"
+    outside.write_text("TOP_SECRET", encoding="utf-8")
+    evil_env = real_dir / "envs" / "evil-env"
+    evil_env.mkdir(parents=True, mode=0o700)
+    (evil_env / "normal.txt").write_text("ok", encoding="utf-8")
+    (evil_env / "escape.txt").symlink_to(outside)
+
+    tgt_clean = tmp_path / "tgt-clean"
+    with pytest.raises(AgpkgError, match="escaping"):
+        import_agpkg_home(real_dir, tgt_clean, include=("envs",))
+    assert not (tgt_clean / "envs" / "evil-env").exists()
+
+    # Reject symlink escaping harness pkg/ boundary
+    evil_pkg_dir = tmp_path / "src-bad-harness"
+    pkg_sub = evil_pkg_dir / "harnesses" / "badh" / "pkg"
+    pkg_sub.mkdir(parents=True, mode=0o700)
+    (pkg_sub / "leak").symlink_to(outside)
+    with pytest.raises(AgpkgError, match="escaping"):
+        import_agpkg_home(evil_pkg_dir, tgt_clean, include=("harnesses",))
+    assert not (tgt_clean / "harnesses" / "badh").exists()
+
+    # Reject plaintext secret poisoned inside source profiles.json
+    bad_prof_src = tmp_path / "src-bad-prof"
+    bad_prof_src.mkdir(mode=0o700)
+    atomic_write_private_text(
+        bad_prof_src / "profiles.json",
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "active_profile": "default",
+                "profiles": {
+                    "evil": {
+                        "name": "evil",
+                        "provider": "openai",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "OPENAI_API_KEY",
+                        "fast_model": "sk-ant-api03-RAWSecretKey12345",
+                        "balanced_model": "gpt-5",
+                        "strong_model": "gpt-5",
+                    }
+                },
+            }
+        ),
+    )
+    with pytest.raises(AgpkgError, match="Invalid profile"):
+        import_agpkg_home(bad_prof_src, tgt_clean, include=("profiles",))

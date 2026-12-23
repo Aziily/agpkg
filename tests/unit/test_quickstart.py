@@ -233,3 +233,36 @@ def test_readme_and_quickstart_docs_complete_and_secret_free() -> None:
         "serena",
     ):
         assert recipe_name in readme, f"README.md missing {recipe_name}"
+
+
+def test_detect_harnesses_prioritizes_managed_isolated_binary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    agpkg_home = tmp_path / "agpkg-home"
+    global_bin = tmp_path / "global-bin"
+    _make_fake_exe(global_bin / "codex")
+    _make_fake_exe(global_bin / "claude")
+
+    isolated_codex = agpkg_home / "harnesses" / "codex" / "bin" / "codex"
+    _make_fake_exe(isolated_codex)
+    (agpkg_home / "harnesses" / "codex" / "home").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setenv("PATH", f"{global_bin}{os.pathsep}/usr/bin:/bin")
+
+    detected = detect_installed_harnesses(agpkg_home=agpkg_home)
+    assert detected["codex"]["available"] is True
+    assert detected["codex"]["binary"] == str(isolated_codex.resolve())
+    assert detected["codex"]["isolated_binary"] is True
+    assert detected["codex"]["managed_bin_dir"] == str(isolated_codex.parent.resolve())
+    assert detected["codex"]["isolated_home"] == str(
+        agpkg_home.resolve() / "harnesses" / "codex" / "home"
+    )
+
+    assert detected["claude"]["available"] is True
+    assert detected["claude"]["binary"] == str((global_bin / "claude").resolve())
+    assert detected["claude"]["isolated_binary"] is False
+    assert detected["claude"]["managed_bin_dir"] is None

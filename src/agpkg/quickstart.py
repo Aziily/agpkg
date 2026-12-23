@@ -77,13 +77,22 @@ def _probe_single_harness(
     agpkg_home: Path | None = None,
     trust_workspace_bins: bool = False,
 ) -> dict[str, Any]:
-    from agpkg.harnesses import is_trusted_executable_path, trusted_search_path
+    from agpkg.harnesses import (
+        _is_non_symlink_under_root,
+        get_harnesses_root_dir,
+        is_trusted_executable_path,
+        resolve_managed_isolated_binary,
+        trusted_search_path,
+    )
 
     spec = _HARNESS_PROBES[harness]
     checked: list[str] = []
     seen_checked: set[str] = set()
     found_binary: str | None = None
     workspace_local = False
+    isolated_binary = False
+    managed_bin_dir: str | None = None
+    isolated_home: str | None = None
 
     def _check_path(candidate: Path, *, allow_workspace: bool = False) -> None:
         nonlocal found_binary, workspace_local
@@ -111,6 +120,31 @@ def _probe_single_harness(
         env_val = os.environ.get(str(env_var), "").strip()
         if env_val:
             _check_path(Path(env_val).expanduser(), allow_workspace=trust_workspace_bins)
+
+    # 0.5 Managed standalone isolated install ($AGPKG_HOME/harnesses/<name>/bin/<name> or -local)
+    # Always takes strict priority over host PATH (e.g. ~/.nvm) and ~/bin.
+    managed_bin = resolve_managed_isolated_binary(harness, agpkg_home=agpkg_home)
+    if managed_bin is not None:
+        managed_str = str(managed_bin)
+        if managed_str not in seen_checked:
+            seen_checked.add(managed_str)
+            checked.append(managed_str)
+        if found_binary is None:
+            found_binary = managed_str
+            isolated_binary = True
+            managed_bin_dir = str(managed_bin.parent)
+            isolated_home = str(managed_bin.parent.parent / "home")
+    if found_binary is not None and not isolated_binary:
+        harnesses_root = get_harnesses_root_dir(agpkg_home).resolve()
+        fb_path = Path(found_binary)
+        if (
+            fb_path.is_relative_to(harnesses_root)
+            and _is_non_symlink_under_root(fb_path, harnesses_root)
+            and fb_path.parent.name == "bin"
+        ):
+            isolated_binary = True
+            managed_bin_dir = str(fb_path.parent)
+            isolated_home = str(fb_path.parent.parent / "home")
 
     # 1. Trusted PATH binaries outside untrusted workspace/cwd trees
     safe_path = trusted_search_path(
@@ -158,6 +192,9 @@ def _probe_single_harness(
         "available": found_binary is not None,
         "binary": found_binary,
         "workspace_local": workspace_local,
+        "isolated_binary": isolated_binary,
+        "managed_bin_dir": managed_bin_dir,
+        "isolated_home": isolated_home,
         "candidates_checked": checked,
         "bootloader_installed": bootloader_installed,
     }
@@ -188,12 +225,15 @@ def detect_installed_harnesses(
     }
 
     from agpkg.harnesses import (
+        _is_non_symlink_under_root,
+        get_harnesses_root_dir,
         get_isolated_harness_home_dir,
         load_harnesses_store,
         resolve_custom_harness_binary,
     )
 
     store = load_harnesses_store(agpkg_home)
+    harnesses_root = get_harnesses_root_dir(agpkg_home).resolve()
     for custom_name, spec in store.harnesses.items():
         if custom_name in probed:
             continue
@@ -202,17 +242,35 @@ def detect_installed_harnesses(
             workspace_root=ws,
             agpkg_home=agpkg_home,
         )
+        iso_bin = False
+        managed_bin_dir: str | None = None
+        iso_home = get_isolated_harness_home_dir(custom_name, agpkg_home)
+        if binary_path is not None:
+            bp = Path(binary_path).resolve()
+            if (
+                bp.is_relative_to(harnesses_root)
+                and _is_non_symlink_under_root(Path(binary_path), harnesses_root)
+                and bp.parent.name == "bin"
+            ):
+                iso_bin = True
+                managed_bin_dir = str(bp.parent)
+                if spec.base_harness in ALL_HARNESSES:
+                    base_bin_dir = harnesses_root / spec.base_harness / "bin"
+                    if base_bin_dir.is_dir() and bp.parent == base_bin_dir.resolve():
+                        iso_home = harnesses_root / spec.base_harness / "home"
         probed[custom_name] = {
             "harness": custom_name,
             "available": binary_path is not None,
             "binary": binary_path,
+            "isolated_binary": iso_bin,
+            "managed_bin_dir": managed_bin_dir,
             "candidates_checked": checked,
             "bootloader_installed": False,
             "builtin": False,
             "transport": spec.transport,
             "isolation_mode": spec.isolation_mode,
             "base_harness": spec.base_harness,
-            "isolated_home": str(get_isolated_harness_home_dir(custom_name, agpkg_home)),
+            "isolated_home": str(iso_home),
             "description": spec.description,
             "output_format": spec.output_format,
             "auth_env_vars": list(spec.auth_env_vars),

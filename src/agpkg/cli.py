@@ -135,12 +135,18 @@ get_isolated_harness_home_dir = _lazy_callable(
     "agpkg.harnesses", "get_isolated_harness_home_dir"
 )
 has_likely_raw_secret = _lazy_callable("agpkg.harnesses", "has_likely_raw_secret")
+install_all_isolated_harnesses = _lazy_callable(
+    "agpkg.harnesses", "install_all_isolated_harnesses"
+)
+install_isolated_harness = _lazy_callable("agpkg.harnesses", "install_isolated_harness")
 list_all_harnesses = _lazy_callable("agpkg.harnesses", "list_all_harnesses")
 provision_isolated_harness = _lazy_callable("agpkg.harnesses", "provision_isolated_harness")
 register_custom_harness = _lazy_callable("agpkg.harnesses", "register_custom_harness")
 remove_custom_harness = _lazy_callable("agpkg.harnesses", "remove_custom_harness")
 test_custom_harness = _lazy_callable("agpkg.harnesses", "test_custom_harness")
 validate_model_identifier = _lazy_callable("agpkg.harnesses", "validate_model_identifier")
+inspect_agpkg_home = _lazy_callable("agpkg.home_sync", "inspect_agpkg_home")
+import_agpkg_home = _lazy_callable("agpkg.home_sync", "import_agpkg_home")
 cancel_run = _lazy_callable("agpkg.run_control", "cancel_run")
 list_runs = _lazy_callable("agpkg.run_control", "list_runs")
 read_run_events = _lazy_callable("agpkg.run_control", "read_run_events")
@@ -190,7 +196,12 @@ flow_app = typer.Typer(
 )
 harness_app = typer.Typer(
     name="harness",
-    help="List, register, isolate, probe, and remove custom or local harnesses.",
+    help="List, register, install, isolate, probe, and remove custom or local harnesses.",
+    no_args_is_help=True,
+)
+home_app = typer.Typer(
+    name="home",
+    help="Inspect and safely import $AGPKG_HOME profiles, isolated harnesses, and envs.",
     no_args_is_help=True,
 )
 runs_app = typer.Typer(
@@ -211,6 +222,7 @@ app.add_typer(recipe_app, name="recipe", rich_help_panel=_PANEL_CATALOG)
 app.add_typer(project_app, name="project", rich_help_panel=_PANEL_PROJECT)
 app.add_typer(profile_app, name="profile", rich_help_panel=_PANEL_PROJECT)
 app.add_typer(harness_app, name="harness", rich_help_panel=_PANEL_PROJECT)
+app.add_typer(home_app, name="home", rich_help_panel=_PANEL_PROJECT)
 app.add_typer(bridge_app, name="bridge", rich_help_panel=_PANEL_OPTIONAL)
 
 
@@ -3468,6 +3480,159 @@ def harness_isolate_cmd(
         _emit_json(payload)
     else:
         typer.echo(f"[ISOLATED] harness={spec.name} dir={h_dir} mode={spec.isolation_mode}")
+
+
+@harness_app.command("install")
+def harness_install_cmd(
+    name: Annotated[
+        str | None,
+        typer.Argument(
+            help="Standalone harness to install: dsh | claude | codex | opencode (omit with --all)."
+        ),
+    ] = None,
+    all_harnesses: bool = typer.Option(
+        False,
+        "--all",
+        help="Install all supported standalone harnesses into $AGPKG_HOME/harnesses/.",
+    ),
+    version: str | None = typer.Option(
+        None,
+        "--version",
+        help="Optional npm package version or tag (single harness only).",
+    ),
+    mode: Literal["persistent-local", "ephemeral-run"] = typer.Option(
+        "persistent-local",
+        "--mode",
+        help="Isolation mode: persistent-local | ephemeral-run.",
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Reinstall even if managed binary already exists."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Install standalone harness(es) into $AGPKG_HOME/harnesses/<name>/{pkg,bin,home}."""
+    try:
+        if all_harnesses:
+            if name is not None and name.strip():
+                raise RecipeValidationError("Pass either a harness name or --all, not both.")
+            if version is not None and version.strip():
+                raise RecipeValidationError("Pass --version only for a single harness, not --all.")
+            payload = install_all_isolated_harnesses(mode=mode, force=force)
+        else:
+            cleaned_name = (name or "").strip().lower()
+            if not cleaned_name:
+                raise RecipeValidationError("Provide a harness name or pass --all.")
+            payload = install_isolated_harness(
+                cleaned_name,
+                version=version,
+                mode=mode,
+                force=force,
+            )
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(payload)
+    elif all_harnesses:
+        inst = ",".join(payload.get("installed") or []) or "-"
+        keep = ",".join(payload.get("already_installed") or []) or "-"
+        fail_names = ",".join(item.get("harness", "") for item in (payload.get("failed") or []))
+        typer.echo(
+            f"[HARNESS-INSTALL] installed={inst} existing={keep} failed={fail_names or '-'}"
+        )
+    else:
+        typer.echo(
+            f"[INSTALLED] harness={payload.get('harness')} "
+            f"status={payload.get('status')} binary={payload.get('binary')}"
+        )
+
+    if not payload.get("ok"):
+        raise typer.Exit(code=1)
+
+
+@home_app.command("info")
+def home_info_cmd(
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Inspect active $AGPKG_HOME contents without reading or exposing secrets."""
+    try:
+        payload = inspect_agpkg_home(get_agpkg_home())
+        payload = {"ok": True, **payload}
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(payload)
+    else:
+        typer.echo(
+            f"agpkg_home={payload.get('path')} exists={payload.get('exists')} "
+            f"envs={len(payload.get('envs') or [])} "
+            f"harnesses={len(payload.get('harnesses') or [])} "
+            f"isolated_binaries={len(payload.get('isolated_binaries') or [])} "
+            f"profiles={len(payload.get('profiles') or [])} "
+            f"active_profile={payload.get('active_profile')}"
+        )
+
+
+@home_app.command("import")
+def home_import_cmd(
+    from_dir: Annotated[
+        Path,
+        typer.Option(
+            ...,
+            "--from",
+            help="Source $AGPKG_HOME directory to import non-secret assets from.",
+        ),
+    ],
+    include: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--include",
+            help="Sections to import: comma-separated or repeatable (profiles,harnesses,envs).",
+        ),
+    ] = None,
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Overwrite conflicting entries in target $AGPKG_HOME.",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
+) -> None:
+    """Safely import profiles, isolated harnesses, and envs from another $AGPKG_HOME."""
+    try:
+        raw_items = include if include else ["profiles,harnesses,envs"]
+        sections: list[str] = []
+        for entry in raw_items:
+            for part in str(entry).split(","):
+                cleaned = part.strip().lower()
+                if cleaned and cleaned not in sections:
+                    sections.append(cleaned)
+        if not sections:
+            raise RecipeValidationError(
+                "At least one import section must be specified (profiles, harnesses, envs)."
+            )
+        payload = import_agpkg_home(
+            from_dir.expanduser(),
+            get_agpkg_home(),
+            include=tuple(sections),
+            overwrite=overwrite,
+        )
+    except AgpkgError as exc:
+        _handle_error(exc, json_output=json_output)
+        return
+
+    if json_output:
+        _emit_json(payload)
+    else:
+        imp = payload.get("imported") or {}
+        typer.echo(
+            f"[IMPORTED] source={payload.get('source')} -> target={payload.get('target')} "
+            f"profiles={len(imp.get('profiles') or [])} "
+            f"harnesses={len(imp.get('harnesses') or [])} "
+            f"envs={len(imp.get('envs') or [])}"
+        )
 
 
 @harness_app.command("test")

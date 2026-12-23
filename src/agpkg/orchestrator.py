@@ -58,6 +58,7 @@ from agpkg.harnesses import (
     get_isolated_harness_bin_dir,
     is_trusted_executable_path,
     resolve_effective_harness_home,
+    resolve_managed_isolated_binary,
     trusted_search_path,
     validate_model_identifier,
 )
@@ -1207,15 +1208,21 @@ def _build_isolated_child_env(
         raw_path=child_env.get("PATH", ""),
         fallback_system_path=True,
     )
+    harnesses_root = get_harnesses_root_dir(agpkg_home)
+    candidate_bin_dirs: list[Path] = []
+    managed_bin = resolve_managed_isolated_binary(harness, agpkg_home=agpkg_home)
+    if managed_bin is not None:
+        candidate_bin_dirs.append(managed_bin.parent)
     if custom_harness_spec is not None:
-        harnesses_root = get_harnesses_root_dir(agpkg_home)
-        isolated_bin_dir = get_isolated_harness_bin_dir(harness, agpkg_home=agpkg_home)
+        candidate_bin_dirs.append(get_isolated_harness_bin_dir(harness, agpkg_home=agpkg_home))
+
+    for bin_dir in reversed(candidate_bin_dirs):
         if (
             not harnesses_root.is_symlink()
-            and _is_non_symlink_under_root(isolated_bin_dir, harnesses_root)
-            and isolated_bin_dir.is_dir()
+            and _is_non_symlink_under_root(bin_dir, harnesses_root)
+            and bin_dir.is_dir()
         ):
-            bin_str = str(isolated_bin_dir.resolve())
+            bin_str = str(bin_dir.resolve())
             cur_path = child_env.get("PATH", "")
             parts = [p for p in cur_path.split(os.pathsep) if p]
             if not parts or parts[0] != bin_str:
@@ -1707,6 +1714,7 @@ def plan_agent_run(
             preview_run_dir,
             agpkg_home=resolved_home,
             create=False,
+            harness_name=selected_harness,
         )
         st_argv, st_env, st_refs, st_maps = _build_harness_invocation(
             harness=selected_harness,
@@ -1788,6 +1796,7 @@ def plan_agent_run(
         "harness": selected_harness,
         "harness_available": bool(probe["available"]),
         "harness_binary": probe["binary"],
+        "isolated_binary": bool(probe.get("isolated_binary")),
         "bootloader_installed": bool(probe["bootloader_installed"]),
         "model_profile": resolved_profile,
         "model_tier": tier,
@@ -2207,6 +2216,7 @@ def execute_agent_run(
             run_dir,
             agpkg_home=resolved_home,
             create=True,
+            harness_name=selected_harness,
         )
 
         with contextlib.ExitStack() as stack:

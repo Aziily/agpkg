@@ -92,10 +92,26 @@ def test_custom_harness_spec_validation_rejects_unsafe_inputs() -> None:
     with pytest.raises(ValidationError):
         CustomHarnessSpec.model_validate(_sample_spec(env_overrides={"X": "{prompt}"}))
 
-    # Binary rejects shell metacharacters, whitespace, and leading dashes.
-    for bad_bin in ("-bad", "my agent", "agent;rm", "agent|cat", "$(whoami)"):
+    # Binary rejects shell metacharacters, relative/filename whitespace, and leading dashes.
+    for bad_bin in (
+        "-bad",
+        "my agent",
+        "/usr/bin/env -S bad",
+        "/bin/my exe",
+        "agent;rm",
+        "agent|cat",
+        "$(whoami)",
+    ):
         with pytest.raises(ValidationError):
             CustomHarnessSpec.model_validate(_sample_spec(binary=bad_bin))
+
+    # Absolute paths with spaces in directory names (e.g. macOS Application Support) are valid.
+    app_support_bin = (
+        "/Users/demo/Library/Application Support/ResearchAllinOne/agpkg/harnesses/claude/bin/claude"
+    )
+    assert CustomHarnessSpec.model_validate(_sample_spec(binary=app_support_bin)).binary == (
+        app_support_bin
+    )
 
     # Result JSON path validation.
     with pytest.raises(ValidationError):
@@ -889,3 +905,210 @@ def test_auto_isolate_local_harnesses_and_model_identifier_validation(
     for bad in ("--bad-flag", "has space", "bad\nline", "sk-secret1234567890"):
         with pytest.raises(RecipeValidationError):
             validate_model_identifier(bad)
+
+
+def test_standalone_harness_npm_install_and_priority_routing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import os
+    import sys
+
+    from agpkg.errors import AgpkgError, RecipeValidationError
+    from agpkg.harnesses import (
+        HARNESS_NPM_SPECS,
+        install_all_isolated_harnesses,
+        install_isolated_harness,
+        resolve_effective_harness_home,
+        resolve_managed_isolated_binary,
+    )
+    from agpkg.orchestrator import execute_agent_run, plan_agent_run
+    from agpkg.quickstart import detect_installed_harnesses
+
+    assert set(HARNESS_NPM_SPECS.keys()) == {"dsh", "claude", "codex", "opencode"}
+
+    agpkg_home = tmp_path / "agpkg-home"
+    fake_host_home = tmp_path / "host-home"
+    fake_host_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_host_home))
+    monkeypatch.setenv("AGPKG_HOME", str(agpkg_home))
+
+    # Decoy global nvm binaries on PATH (must NEVER win once isolated binary is installed).
+    nvm_bin = tmp_path / "nvm-global-bin"
+    nvm_bin.mkdir()
+    for exe in ("claude", "dsh"):
+        decoy = nvm_bin / exe
+        decoy.write_text("#!/bin/sh\necho DECOY_NVM\nexit 99\n", encoding="utf-8")
+        decoy.chmod(0o755)
+
+    # Trusted mock toolchain (node + npm) outside workspace/cwd.
+    toolchain = tmp_path / "mock-toolchain"
+    toolchain.mkdir()
+    mock_node = toolchain / "node"
+    mock_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    mock_node.chmod(0o755)
+
+    npm_calls_log = tmp_path / "npm-calls.log"
+    mock_npm = toolchain / "npm"
+    mock_npm.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib, sys\n"
+        f"log = pathlib.Path({str(npm_calls_log)!r})\n"
+        "args = sys.argv[1:]\n"
+        "with log.open('a', encoding='utf-8') as fh:\n"
+        "    fh.write(json.dumps(args) + '\\n')\n"
+        "prefix = pathlib.Path(args[args.index('--prefix') + 1])\n"
+        "pkg = args[-1]\n"
+        "bin_map = {\n"
+        "    '@deepseek-ai/dsh': 'dsh',\n"
+        "    '@anthropic-ai/claude-code': 'claude',\n"
+        "    '@openai/codex': 'codex',\n"
+        "    'opencode-ai': 'opencode',\n"
+        "}\n"
+        "base_pkg = pkg.rsplit('@', 1)[0] if '@' in pkg[1:] else pkg\n"
+        "bin_name = bin_map[base_pkg]\n"
+        "dot_bin = prefix / 'node_modules' / '.bin'\n"
+        "dot_bin.mkdir(parents=True, exist_ok=True)\n"
+        "exe = dot_bin / bin_name\n"
+        "exe.write_text(\n"
+        f"    f'#!{sys.executable}\\n'\n"
+        "    'import json, os, sys\\n'\n"
+        "    'args = sys.argv[1:]\\n'\n"
+        "    'if \"--version\" in args: print(\"isolated 1.0\")\\n'\n"
+        "    'else:\\n'\n"
+        "    '    payload = {\"home\": os.environ.get(\"HOME\", \"\"), '\n"
+        "    '\"cfg\": os.environ.get(\"CLAUDE_CONFIG_DIR\", \"\"), '\n"
+        "    '\"path\": os.environ.get(\"PATH\", \"\")}\\n'\n"
+        "    '    print(json.dumps({\"result\": json.dumps(payload)}))\\n',\n"
+        "    encoding='utf-8',\n"
+        ")\n"
+        "exe.chmod(0o755)\n",
+        encoding="utf-8",
+    )
+    mock_npm.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{toolchain}{os.pathsep}{nvm_bin}{os.pathsep}/usr/bin:/bin")
+
+    # Reject unsupported harness or unsafe version specifier.
+    with pytest.raises(RecipeValidationError):
+        install_isolated_harness("agy", agpkg_home=agpkg_home, npm_bin=mock_npm)
+    with pytest.raises(RecipeValidationError):
+        install_isolated_harness("claude", agpkg_home=agpkg_home, version="--bad", npm_bin=mock_npm)
+
+    res = install_isolated_harness("claude", agpkg_home=agpkg_home, npm_bin=mock_npm)
+    assert res["ok"] is True
+    assert res["status"] == "installed"
+    assert res["harness"] == "claude"
+    assert res["custom_harness"] == "claude-local"
+    assert res["package"] == "@anthropic-ai/claude-code"
+
+    resolved_home = agpkg_home.resolve()
+    h_dir = resolved_home / "harnesses" / "claude"
+    for sub in (h_dir, h_dir / "pkg", h_dir / "bin", h_dir / "home"):
+        assert sub.is_dir()
+        assert stat.S_IMODE(sub.stat().st_mode) == 0o700
+    assert stat.S_IMODE((resolved_home / "harnesses.json").stat().st_mode) == 0o600
+
+    wrapper = h_dir / "bin" / "claude"
+    assert wrapper.is_file() and not wrapper.is_symlink()
+    assert stat.S_IMODE(wrapper.stat().st_mode) == 0o700
+    wrapper_text = wrapper.read_text(encoding="utf-8")
+    assert str(toolchain) in wrapper_text
+    assert f'"{h_dir / "pkg" / "node_modules" / ".bin" / "claude"}"' in wrapper_text
+    assert res["binary"] == str(wrapper.resolve())
+    assert resolve_managed_isolated_binary("claude", agpkg_home=agpkg_home) == wrapper.resolve()
+
+    # Idempotent repeat skips npm invocation.
+    call_count_before = len(npm_calls_log.read_text(encoding="utf-8").splitlines())
+    res_again = install_isolated_harness("claude", agpkg_home=agpkg_home, npm_bin=mock_npm)
+    assert res_again["status"] == "already_installed"
+    assert len(npm_calls_log.read_text(encoding="utf-8").splitlines()) == call_count_before
+
+    # Priority detection & metadata exposure (`isolated_binary`, `managed_bin_dir`).
+    detected = detect_installed_harnesses(agpkg_home=agpkg_home)
+    assert detected["claude"]["binary"] == str(wrapper.resolve())
+    assert detected["claude"]["isolated_binary"] is True
+    assert detected["claude"]["managed_bin_dir"] == str((h_dir / "bin").resolve())
+    assert detected["claude-local"]["binary"] == str(wrapper.resolve())
+    assert detected["claude-local"]["isolated_binary"] is True
+    assert detected["dsh"]["binary"] == str((nvm_bin / "dsh").resolve())
+    assert detected["dsh"]["isolated_binary"] is False
+    assert detected["dsh"]["managed_bin_dir"] is None
+
+    # Effective harness home for built-in `claude` resolves to managed isolated `home/`.
+    eff_home = resolve_effective_harness_home(
+        None,
+        tmp_path / "dummy-run",
+        agpkg_home=agpkg_home,
+        create=False,
+        harness_name="claude",
+    )
+    assert eff_home == h_dir / "home"
+
+    # End-to-end plan & execute built-in `claude` automatically routes to isolated binary + home.
+    import subprocess as _sub
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "README.md").write_text("demo\n", encoding="utf-8")
+    (proj / "p.md").write_text("audit repo\n", encoding="utf-8")
+    recipe_file = proj / "demo.toml"
+    recipe_file.write_text(
+        '[agent]\nname = "prio-agent"\ndescription = "prio"\n\n'
+        '[isolation]\nsandbox = "none"\n\n'
+        '[[roles]]\nid = "worker"\ndescription = "w"\n'
+        'prompt_source = "local://p.md"\nreadonly = true\n',
+        encoding="utf-8",
+    )
+    for gcmd in (
+        ["git", "init"],
+        ["git", "config", "user.email", "test@example.com"],
+        ["git", "config", "user.name", "Tester"],
+        ["git", "add", "."],
+        ["git", "commit", "-m", "init"],
+    ):
+        _sub.run(gcmd, cwd=proj, check=True, capture_output=True)
+    plan = plan_agent_run(
+        str(recipe_file),
+        target_root=proj,
+        harness="claude",
+        model_profile="default",
+        no_verify=True,
+        agpkg_home=agpkg_home,
+    )
+    assert plan["harness_binary"] == str(wrapper.resolve())
+    assert plan["isolated_binary"] is True
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-dummy-token-value")
+    run_res = execute_agent_run(
+        str(recipe_file),
+        target_root=proj,
+        task="audit",
+        harness="claude",
+        model_profile="default",
+        no_verify=True,
+        agpkg_home=agpkg_home,
+    )
+    assert run_res["ok"] is True, run_res
+    observed = json.loads(run_res["final_assistant_text"])
+    assert observed["home"] == str(h_dir / "home")
+    assert observed["cfg"] == str(h_dir / "home" / ".claude")
+    path_parts = observed["path"].split(os.pathsep)
+    assert path_parts[0] == str(toolchain.resolve())
+    assert path_parts.index(str((h_dir / "bin").resolve())) < path_parts.index(
+        str(nvm_bin.resolve())
+    )
+
+    # Batch install covers remaining 3 harnesses (`dsh`, `codex`, `opencode`).
+    batch = install_all_isolated_harnesses(agpkg_home=agpkg_home, npm_bin=mock_npm)
+    assert batch["ok"] is True
+    assert batch["already_installed"] == ["claude"]
+    assert batch["installed"] == ["dsh", "codex", "opencode"]
+
+    # Symlink attack inside bin/ is refused cleanly.
+    sym_dir = resolved_home / "harnesses" / "codex" / "bin" / "codex"
+    sym_dir.unlink()
+    sym_dir.symlink_to(nvm_bin / "dsh")
+    assert resolve_managed_isolated_binary("codex", agpkg_home=agpkg_home) is None
+    with pytest.raises(AgpkgError, match="symlink"):
+        install_isolated_harness("codex", agpkg_home=agpkg_home, force=True, npm_bin=mock_npm)

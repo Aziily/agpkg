@@ -140,6 +140,16 @@ _PROBE_SAFE_ENV_KEYS: tuple[str, ...] = (
 )
 
 
+HARNESS_NPM_SPECS: dict[str, dict[str, str]] = {
+    "dsh": {"package": "@deepseek-ai/dsh", "bin": "dsh"},
+    "claude": {"package": "@anthropic-ai/claude-code", "bin": "claude"},
+    "codex": {"package": "@openai/codex", "bin": "codex"},
+    "opencode": {"package": "opencode-ai", "bin": "opencode"},
+}
+_NPM_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+_POSIX_DQ_UNSAFE_CHARS = frozenset('"$`\\\n\r\x00')
+
+
 def has_likely_raw_secret(text: str) -> bool:
     """Return True when text contains raw token prefixes, bearer headers, or embedded creds."""
     stripped = text.strip()
@@ -335,7 +345,6 @@ class CustomHarnessSpec(BaseModel):
         if (
             not cleaned
             or cleaned.startswith("-")
-            or any(ch.isspace() for ch in cleaned)
             or _has_control_or_newline(cleaned)
             or any(ch in _SHELL_META_CHARS for ch in cleaned)
         ):
@@ -343,6 +352,20 @@ class CustomHarnessSpec(BaseModel):
                 "Invalid harness binary: must be a clean executable name or path "
                 "without spaces, leading '-', control characters, or shell metacharacters"
             )
+        if any(ch.isspace() for ch in cleaned):
+            cand = Path(cleaned)
+            has_invalid_ws = (
+                not cand.is_absolute()
+                or any(ch != " " and ch.isspace() for ch in cleaned)
+                or ".." in cand.parts
+                or " -" in cleaned
+                or any(ch.isspace() for ch in cand.name)
+            )
+            if has_invalid_ws:
+                raise ValueError(
+                    "Invalid harness binary: spaces are only permitted in directory names "
+                    "of a clean absolute executable path"
+                )
         if has_likely_raw_secret(cleaned):
             raise ValueError("Refusing to store a raw secret token as harness binary")
         return cleaned
@@ -499,6 +522,13 @@ def get_harnesses_root_dir(agpkg_home: Path | None = None) -> Path:
     return get_agpkg_home(agpkg_home) / "harnesses"
 
 
+def _get_managed_harness_dir(name: str, agpkg_home: Path | None = None) -> Path:
+    cleaned = name.strip().lower()
+    if not cleaned or not NAME_RE.match(cleaned):
+        raise AgpkgError(f"Invalid harness directory name {name!r}: must match {NAME_RE.pattern}")
+    return get_harnesses_root_dir(agpkg_home) / cleaned
+
+
 def get_isolated_harness_dir(name: str, agpkg_home: Path | None = None) -> Path:
     cleaned = _validate_custom_harness_name(name)
     return get_harnesses_root_dir(agpkg_home) / cleaned
@@ -557,25 +587,128 @@ def _ensure_private_dir(path: Path, *, root: Path | None = None) -> Path:
     return path
 
 
+def _managed_isolated_binary_candidates(
+    harness_name: str,
+    harnesses_root: Path,
+) -> list[tuple[Path, list[str]]]:
+    cleaned = harness_name.strip().lower()
+    if cleaned.endswith("-local") and len(cleaned) > 6:
+        base_name = cleaned[:-6]
+        base_bin = HARNESS_NPM_SPECS.get(base_name, {}).get("bin", base_name)
+        return [
+            (harnesses_root / cleaned / "bin", [base_bin, cleaned]),
+            (harnesses_root / base_name / "bin", [base_bin, cleaned]),
+        ]
+    base_bin = HARNESS_NPM_SPECS.get(cleaned, {}).get("bin", cleaned)
+    return [
+        (harnesses_root / cleaned / "bin", [base_bin]),
+        (harnesses_root / f"{cleaned}-local" / "bin", [base_bin, f"{cleaned}-local"]),
+    ]
+
+
+def resolve_managed_isolated_binary(
+    harness_name: str,
+    agpkg_home: Path | None = None,
+) -> Path | None:
+    """Resolve $AGPKG_HOME/harnesses/<name>/bin/<name> or <name>-local/bin/<name> safely."""
+    cleaned = (harness_name or "").strip().lower()
+    if not cleaned or not NAME_RE.match(cleaned):
+        return None
+    harnesses_root = get_harnesses_root_dir(agpkg_home)
+    if (
+        harnesses_root.is_symlink()
+        or not harnesses_root.is_dir()
+        or not _has_no_symlink_ancestors(harnesses_root)
+    ):
+        return None
+
+    for bin_dir, bin_names in _managed_isolated_binary_candidates(cleaned, harnesses_root):
+        harness_dir = bin_dir.parent
+        if not (
+            _is_non_symlink_under_root(harness_dir, harnesses_root)
+            and _is_non_symlink_under_root(bin_dir, harnesses_root)
+            and bin_dir.is_dir()
+        ):
+            continue
+        resolved_bin_dir = bin_dir.resolve()
+        for bin_name in dedupe_preserve_order(bin_names):
+            cand = bin_dir / bin_name
+            if not _is_non_symlink_under_root(cand, harnesses_root) or not _is_exec(cand):
+                continue
+            resolved_cand = cand.resolve()
+            if resolved_cand.is_relative_to(resolved_bin_dir):
+                return resolved_cand
+    return None
+
+
+def resolve_managed_isolated_home(
+    harness_name: str,
+    agpkg_home: Path | None = None,
+    *,
+    create: bool = False,
+) -> Path | None:
+    """Resolve the private 0700 `home/` paired with a managed isolated binary, if installed."""
+    managed_bin = resolve_managed_isolated_binary(harness_name, agpkg_home=agpkg_home)
+    if managed_bin is None:
+        return None
+    root_dir = get_harnesses_root_dir(agpkg_home)
+    harness_dir = managed_bin.parent.parent
+    home_dir = harness_dir / "home"
+    if not _is_non_symlink_under_root(home_dir, root_dir):
+        raise AgpkgError(f"Refusing symlinked isolated harness home path: {home_dir}")
+    if create:
+        _ensure_private_dir(root_dir)
+        _ensure_private_dir(harness_dir, root=root_dir)
+        _ensure_private_dir(home_dir, root=root_dir)
+        for xdg_sub in ("config", "cache", "data", "state"):
+            _ensure_private_dir(home_dir / ".xdg" / xdg_sub, root=home_dir)
+    return home_dir
+
+
 def resolve_effective_harness_home(
     spec: CustomHarnessSpec | None,
     run_dir: Path,
     *,
     agpkg_home: Path | None = None,
     create: bool = True,
+    harness_name: str | None = None,
 ) -> Path:
-    """Resolve effective isolated HOME directory based on spec.isolation_mode."""
+    """Resolve effective isolated HOME directory based on spec or managed isolated install."""
     if spec is not None and spec.isolation_mode == "persistent-local":
         root_dir = get_harnesses_root_dir(agpkg_home)
         harness_home = get_isolated_harness_home_dir(spec.name, agpkg_home)
+        harness_dir = get_isolated_harness_dir(spec.name, agpkg_home)
+        bin_dir = get_isolated_harness_bin_dir(spec.name, agpkg_home)
+        # If `<name>-local` wraps a managed standalone install under harnesses/<base>/bin/,
+        # share that managed install's `home/` so both `<base>` and `<base>-local` align.
+        if spec.base_harness in BUILTIN_HARNESSES:
+            managed_base_dir = _get_managed_harness_dir(spec.base_harness, agpkg_home)
+            managed_bin_dir = managed_base_dir / "bin"
+            raw_bin = Path(spec.binary).expanduser()
+            if (
+                raw_bin.is_absolute()
+                and managed_bin_dir.is_dir()
+                and _is_non_symlink_under_root(managed_bin_dir, root_dir)
+                and raw_bin.resolve().is_relative_to(managed_bin_dir.resolve())
+            ):
+                harness_dir = managed_base_dir
+                bin_dir = managed_bin_dir
+                harness_home = harness_dir / "home"
         if create:
             _ensure_private_dir(root_dir)
-            _ensure_private_dir(get_isolated_harness_dir(spec.name, agpkg_home), root=root_dir)
-            _ensure_private_dir(get_isolated_harness_bin_dir(spec.name, agpkg_home), root=root_dir)
+            _ensure_private_dir(harness_dir, root=root_dir)
+            _ensure_private_dir(bin_dir, root=root_dir)
             _ensure_private_dir(harness_home, root=root_dir)
             for xdg_sub in ("config", "cache", "data", "state"):
                 _ensure_private_dir(harness_home / ".xdg" / xdg_sub, root=harness_home)
         return harness_home
+
+    if spec is None and harness_name:
+        managed_home = resolve_managed_isolated_home(
+            harness_name, agpkg_home=agpkg_home, create=create
+        )
+        if managed_home is not None:
+            return managed_home
 
     harness_home = run_dir / "harness-home"
     if create:
@@ -1112,6 +1245,363 @@ def provision_isolated_harness(
         "description": description or f"Isolated local harness ({base_key}, {isolation_mode})",
     }
     return register_custom_harness(spec_payload, force=force, agpkg_home=agpkg_home)
+
+
+def _assert_safe_posix_dq(value: str, *, field_name: str, reject_colon: bool = False) -> str:
+    if any(ch in _POSIX_DQ_UNSAFE_CHARS for ch in value) or (reject_colon and ":" in value):
+        raise AgpkgError(f"Unsupported unsafe character in {field_name}: {value!r}")
+    return value
+
+
+def _atomic_write_private_executable(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise AgpkgError(f"Refusing symlinked executable target: {path}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o700)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        os.chmod(path, 0o700)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _resolve_npm_and_node(
+    npm_bin: str | Path | None = None,
+    *,
+    agpkg_home: Path | None = None,
+) -> tuple[Path, Path | None]:
+    safe_path = trusted_search_path(
+        agpkg_home=agpkg_home,
+        trust_workspace_bins=False,
+        fallback_system_path=True,
+    )
+    if npm_bin is not None:
+        raw_npm = str(npm_bin).strip()
+        if not raw_npm:
+            raise RecipeValidationError("npm_bin must not be empty when provided")
+        cand = Path(raw_npm).expanduser()
+        if cand.is_absolute() or "/" in raw_npm or "\\" in raw_npm:
+            if not is_trusted_executable_path(
+                cand, agpkg_home=agpkg_home, trust_workspace_bins=False
+            ):
+                raise AgpkgError(f"Refusing untrusted npm executable: {raw_npm}")
+            npm_path = cand
+        else:
+            found_npm = shutil.which(raw_npm, path=safe_path)
+            if not found_npm or not is_trusted_executable_path(
+                Path(found_npm), agpkg_home=agpkg_home, trust_workspace_bins=False
+            ):
+                raise AgpkgError(f"Trusted npm executable {raw_npm!r} not found on PATH")
+            npm_path = Path(found_npm)
+    else:
+        found_npm = shutil.which("npm", path=safe_path)
+        if not found_npm or not is_trusted_executable_path(
+            Path(found_npm), agpkg_home=agpkg_home, trust_workspace_bins=False
+        ):
+            raise AgpkgError("Trusted `npm` executable not found on PATH; install Node.js first.")
+        npm_path = Path(found_npm)
+
+    node_candidates: list[Path] = [
+        npm_path.parent / "node",
+        npm_path.resolve().parent / "node",
+    ]
+    found_node = shutil.which("node", path=safe_path)
+    if found_node:
+        node_candidates.append(Path(found_node))
+
+    node_dir: Path | None = None
+    for ncand in node_candidates:
+        if (
+            is_trusted_executable_path(ncand, agpkg_home=agpkg_home, trust_workspace_bins=False)
+            and _has_no_symlink_ancestors(ncand.parent)
+        ):
+            node_dir = ncand.parent
+            break
+    return npm_path, node_dir
+
+
+def _build_isolated_npm_env(
+    *,
+    home_dir: Path,
+    npm_cache_dir: Path,
+    npm_path: Path,
+    node_dir: Path | None,
+    agpkg_home: Path,
+) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for key in _PROBE_SAFE_ENV_KEYS:
+        if key == "PATH":
+            continue
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    for proxy_key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+    ):
+        pval = os.environ.get(proxy_key)
+        if pval and not has_likely_raw_secret(pval):
+            env[proxy_key] = pval
+
+    path_parts: list[str] = [str(npm_path.parent)]
+    if node_dir is not None and str(node_dir) not in path_parts:
+        path_parts.append(str(node_dir))
+    safe_sys = trusted_search_path(
+        agpkg_home=agpkg_home,
+        trust_workspace_bins=False,
+        fallback_system_path=True,
+    )
+    for part in safe_sys.split(os.pathsep):
+        if part and part not in path_parts:
+            path_parts.append(part)
+    env["PATH"] = os.pathsep.join(path_parts)
+    env["HOME"] = str(home_dir)
+    env["npm_config_cache"] = str(npm_cache_dir)
+    env["npm_config_update_notifier"] = "false"
+    env["npm_config_fund"] = "false"
+    env["npm_config_audit"] = "false"
+    env["NPM_CONFIG_CACHE"] = str(npm_cache_dir)
+    return env
+
+
+def install_isolated_harness(
+    harness_name: str,
+    *,
+    agpkg_home: Path | None = None,
+    version: str | None = None,
+    mode: Literal["persistent-local", "ephemeral-run"] = "persistent-local",
+    force: bool = False,
+    npm_bin: str | Path | None = None,
+    timeout_s: float = 300.0,
+) -> dict[str, Any]:
+    """Install a standalone CLI harness into $AGPKG_HOME/harnesses/<name>/{pkg,bin,home}."""
+    cleaned = (harness_name or "").strip().lower()
+    if cleaned not in HARNESS_NPM_SPECS:
+        supported = ", ".join(HARNESS_NPM_SPECS)
+        raise RecipeValidationError(
+            f"Unsupported standalone harness {harness_name!r}; expected one of: {supported}"
+        )
+    if mode not in ("persistent-local", "ephemeral-run"):
+        raise AgpkgError(
+            f"Unsupported isolation_mode {mode!r}; expected 'persistent-local' or 'ephemeral-run'."
+        )
+
+    clean_ver: str | None = None
+    if version is not None and version.strip():
+        clean_ver = version.strip()
+        if (
+            has_likely_raw_secret(clean_ver)
+            or _has_control_or_newline(clean_ver)
+            or not _NPM_VERSION_RE.match(clean_ver)
+        ):
+            raise RecipeValidationError(
+                f"Invalid package version specifier {version!r}; use a clean semver or tag."
+            )
+
+    npm_spec = HARNESS_NPM_SPECS[cleaned]
+    pkg_name = npm_spec["package"]
+    bin_name = npm_spec["bin"]
+    pkg_spec = f"{pkg_name}@{clean_ver}" if clean_ver else pkg_name
+
+    resolved_home = ensure_agpkg_layout(agpkg_home)
+    root_dir = _ensure_private_dir(get_harnesses_root_dir(resolved_home))
+    harness_dir = _ensure_private_dir(
+        _get_managed_harness_dir(cleaned, resolved_home), root=root_dir
+    )
+    pkg_dir = _ensure_private_dir(harness_dir / "pkg", root=root_dir)
+    bin_dir = _ensure_private_dir(harness_dir / "bin", root=root_dir)
+    home_dir = _ensure_private_dir(harness_dir / "home", root=root_dir)
+    npm_cache_dir = _ensure_private_dir(pkg_dir / ".npm-cache", root=root_dir)
+    wrapper_path = bin_dir / bin_name
+    local_name = f"{cleaned}-local"
+
+    already_present = (
+        not force
+        and clean_ver is None
+        and _is_non_symlink_under_root(wrapper_path, root_dir)
+        and _is_exec(wrapper_path)
+        and (pkg_dir / "node_modules" / ".bin" / bin_name).exists()
+    )
+    if already_present:
+        spec = provision_isolated_harness(
+            local_name,
+            base_harness=cleaned,
+            binary=str(wrapper_path.resolve()),
+            isolation_mode=mode,
+            force=True,
+            agpkg_home=resolved_home,
+        )
+        return {
+            "ok": True,
+            "status": "already_installed",
+            "harness": cleaned,
+            "custom_harness": spec.name,
+            "package": pkg_spec,
+            "binary": spec.binary,
+            "pkg_dir": str(pkg_dir),
+            "bin_dir": str(bin_dir),
+            "home_dir": str(home_dir),
+            "isolation_mode": spec.isolation_mode,
+            "agpkg_home": str(resolved_home),
+        }
+
+    npm_path, node_dir = _resolve_npm_and_node(npm_bin, agpkg_home=resolved_home)
+    npm_env = _build_isolated_npm_env(
+        home_dir=home_dir,
+        npm_cache_dir=npm_cache_dir,
+        npm_path=npm_path,
+        node_dir=node_dir,
+        agpkg_home=resolved_home,
+    )
+    cmd = [
+        str(npm_path),
+        "install",
+        "--prefix",
+        str(pkg_dir),
+        "--no-audit",
+        "--no-fund",
+        "--cache",
+        str(npm_cache_dir),
+        pkg_spec,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(pkg_dir),
+            env=npm_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=max(5.0, float(timeout_s)),
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AgpkgError(
+            f"Standalone npm install timed out after {timeout_s}s for {pkg_spec}"
+        ) from exc
+    except OSError as exc:
+        raise AgpkgError(redact_secrets(f"Failed to invoke npm for {pkg_spec}: {exc}")) from exc
+
+    if proc.returncode != 0:
+        err_detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+        tail = "\n".join(err_detail.splitlines()[-8:])
+        raise AgpkgError(redact_secrets(f"npm install failed for {pkg_spec}: {tail}"))
+
+    installed_cli = pkg_dir / "node_modules" / ".bin" / bin_name
+    node_modules_root = (pkg_dir / "node_modules").resolve()
+    if not installed_cli.exists() or not os.access(installed_cli, os.X_OK):
+        raise AgpkgError(
+            f"Installed package {pkg_spec} did not provide executable {installed_cli}"
+        )
+    if not installed_cli.resolve().is_relative_to(node_modules_root):
+        raise AgpkgError(
+            f"Refusing installed binary escaping {node_modules_root}: {installed_cli}"
+        )
+
+    _assert_safe_posix_dq(str(installed_cli), field_name="installed_cli")
+    path_export = ""
+    if node_dir is not None:
+        safe_node_dir = _assert_safe_posix_dq(
+            str(node_dir), field_name="node_dir", reject_colon=True
+        )
+        path_export = f'PATH="{safe_node_dir}:${{PATH:-}}"\nexport PATH\n'
+    # Keep double quotes around the literal `$AGPKG_HOME/harnesses/...` path so cross-home
+    # prefix rewriting into paths with spaces (e.g. macOS Application Support) stays valid.
+    wrapper_text = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"{path_export}"
+        f'exec "{installed_cli}" "$@"\n'
+    )
+    _atomic_write_private_executable(wrapper_path, wrapper_text)
+
+    spec = provision_isolated_harness(
+        local_name,
+        base_harness=cleaned,
+        binary=str(wrapper_path.resolve()),
+        isolation_mode=mode,
+        force=True,
+        description=f"Standalone isolated {cleaned} ({pkg_spec}, {mode})",
+        agpkg_home=resolved_home,
+    )
+    return {
+        "ok": True,
+        "status": "installed",
+        "harness": cleaned,
+        "custom_harness": spec.name,
+        "package": pkg_spec,
+        "binary": spec.binary,
+        "pkg_dir": str(pkg_dir),
+        "bin_dir": str(bin_dir),
+        "home_dir": str(home_dir),
+        "isolation_mode": spec.isolation_mode,
+        "agpkg_home": str(resolved_home),
+    }
+
+
+def install_all_isolated_harnesses(
+    *,
+    agpkg_home: Path | None = None,
+    mode: Literal["persistent-local", "ephemeral-run"] = "persistent-local",
+    force: bool = False,
+    npm_bin: str | Path | None = None,
+    timeout_s: float = 300.0,
+) -> dict[str, Any]:
+    """Install all supported standalone harnesses (`dsh`, `claude`, `codex`, `opencode`)."""
+    resolved_home = ensure_agpkg_layout(agpkg_home)
+    installed: list[str] = []
+    already_installed: list[str] = []
+    failed: list[dict[str, str]] = []
+    entries: list[dict[str, Any]] = []
+
+    for h_name in HARNESS_NPM_SPECS:
+        try:
+            res = install_isolated_harness(
+                h_name,
+                agpkg_home=resolved_home,
+                mode=mode,
+                force=force,
+                npm_bin=npm_bin,
+                timeout_s=timeout_s,
+            )
+            entries.append(res)
+            if res.get("status") == "already_installed":
+                already_installed.append(h_name)
+            else:
+                installed.append(h_name)
+        except AgpkgError as exc:
+            err_msg = redact_secrets(str(exc))
+            failed.append({"harness": h_name, "error": err_msg})
+            entries.append(
+                {
+                    "ok": False,
+                    "status": "failed",
+                    "harness": h_name,
+                    "error": err_msg,
+                }
+            )
+
+    return {
+        "ok": len(failed) == 0,
+        "agpkg_home": str(resolved_home),
+        "mode": mode,
+        "installed": installed,
+        "already_installed": already_installed,
+        "failed": failed,
+        "entries": entries,
+    }
 
 
 def auto_isolate_local_harnesses(

@@ -1046,3 +1046,113 @@ def test_execution_mode_resolution_auto_isolate_cli_and_catalog_security(
     )
     assert ok_sync.exit_code == 0, ok_sync.output
     assert json.loads(ok_sync.output)["ok"] is True
+
+
+def test_cli_harness_install_and_home_info_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    src_home = tmp_path / "standalone-agpkg"
+    tgt_home = tmp_path / "DeepStudio Home" / "agpkg"
+    toolchain = tmp_path / "mock-toolchain"
+    toolchain.mkdir(parents=True)
+
+    (toolchain / "node").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (toolchain / "node").chmod(0o755)
+    mock_npm = toolchain / "npm"
+    mock_npm.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "prefix = pathlib.Path(args[args.index('--prefix') + 1])\n"
+        "pkg = args[-1]\n"
+        "base = pkg.rsplit('@', 1)[0] if '@' in pkg[1:] else pkg\n"
+        "bname = {\n"
+        "    '@deepseek-ai/dsh': 'dsh',\n"
+        "    '@anthropic-ai/claude-code': 'claude',\n"
+        "    '@openai/codex': 'codex',\n"
+        "    'opencode-ai': 'opencode',\n"
+        "}[base]\n"
+        "dot_bin = prefix / 'node_modules' / '.bin'\n"
+        "dot_bin.mkdir(parents=True, exist_ok=True)\n"
+        "exe = dot_bin / bname\n"
+        "exe.write_text(f'#!/bin/sh\\necho CLI_{bname}_OK\\n', encoding='utf-8')\n"
+        "exe.chmod(0o755)\n",
+        encoding="utf-8",
+    )
+    mock_npm.chmod(0o755)
+
+    monkeypatch.setenv("PATH", f"{toolchain}{os.pathsep}/usr/bin:/bin")
+    monkeypatch.setenv("AGPKG_HOME", str(src_home))
+
+    # Reject `--all` combined with explicit name or `--version`.
+    bad_all = CLI_RUNNER.invoke(app, ["harness", "install", "claude", "--all", "--json"])
+    assert bad_all.exit_code != 0
+
+    # Single install with --version, then batch --all.
+    single = CLI_RUNNER.invoke(
+        app, ["harness", "install", "claude", "--version", "1.2.3", "--json"]
+    )
+    assert single.exit_code == 0, single.output
+    single_data = json.loads(single.output)
+    assert single_data["ok"] is True
+    assert single_data["package"] == "@anthropic-ai/claude-code@1.2.3"
+
+    batch = CLI_RUNNER.invoke(app, ["harness", "install", "--all", "--json"])
+    assert batch.exit_code == 0, batch.output
+    batch_data = json.loads(batch.output)
+    assert batch_data["ok"] is True
+    assert batch_data["already_installed"] == ["claude"]
+    assert batch_data["installed"] == ["dsh", "codex", "opencode"]
+
+    listed = CLI_RUNNER.invoke(app, ["harness", "list", "--json"])
+    assert listed.exit_code == 0, listed.output
+    harnesses_map = json.loads(listed.output)["harnesses"]
+    assert harnesses_map["claude"]["isolated_binary"] is True
+    assert harnesses_map["claude-local"]["isolated_binary"] is True
+
+    # Seed non-secret env + auth file in source harness `home/` (must NOT be copied).
+    (src_home / "envs" / "demo-env").mkdir(parents=True, exist_ok=True)
+    (src_home / "envs" / "demo-env" / "marker.txt").write_text("env-ok\n", encoding="utf-8")
+    (src_home / "harnesses" / "claude" / "home" / "oauth.json").write_text(
+        '{"token":"secret-do-not-copy"}\n', encoding="utf-8"
+    )
+
+    info_res = CLI_RUNNER.invoke(app, ["home", "info", "--json"])
+    assert info_res.exit_code == 0, info_res.output
+    info_data = json.loads(info_res.output)
+    assert info_data["ok"] is True
+    assert "claude" in info_data["isolated_binaries"]
+    assert "demo-env" in info_data["envs"]
+
+    # Switch AGPKG_HOME to target (with space in directory name, like Application Support).
+    monkeypatch.setenv("AGPKG_HOME", str(tgt_home))
+    imp_res = CLI_RUNNER.invoke(
+        app,
+        [
+            "home",
+            "import",
+            "--from",
+            str(src_home),
+            "--include",
+            "profiles,harnesses,envs",
+            "--json",
+        ],
+    )
+    assert imp_res.exit_code == 0, imp_res.output
+    imp_data = json.loads(imp_res.output)
+    assert imp_data["ok"] is True
+    assert "demo-env" in imp_data["imported"]["envs"]
+    assert not (tgt_home / "harnesses" / "claude" / "home" / "oauth.json").exists()
+
+    # Delete source standalone home and verify imported target wrapper still executes cleanly!
+    shutil.rmtree(src_home)
+    tgt_wrapper = tgt_home / "harnesses" / "claude" / "bin" / "claude"
+    proc = subprocess.run([str(tgt_wrapper)], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert "CLI_claude_OK" in proc.stdout
