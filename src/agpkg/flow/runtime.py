@@ -65,6 +65,8 @@ from agpkg.flow.schema import (
     ParallelStep,
     WorkflowStep,
     collect_branch_write_scopes,
+    compute_dag_waves,
+    has_dag_dependencies,
     path_matches_scope,
     resolve_flow_ref,
     validate_optional_model_name,
@@ -797,6 +799,7 @@ def _plan_steps(
         entry: dict[str, Any] = {
             "id": step.id,
             "kind": step.kind,
+            "after": list(step.after),
             "when": when_str,
             **ref_info,
         }
@@ -892,9 +895,10 @@ def _build_native_subagent_steps(
 ) -> list[dict[str, Any]]:
     """Build deterministic delegation steps for native host subagent orchestration."""
     out: list[dict[str, Any]] = []
+    use_dag = has_dag_dependencies(steps)
     cur_dep = prev_dep
     for step in steps:
-        deps = [cur_dep] if cur_dep else []
+        deps = list(step.after) if use_dag else ([cur_dep] if cur_dep else [])
         when_str = step.when.raw if step.when is not None else None
         if isinstance(step, GateStep):
             out.append(
@@ -1035,6 +1039,9 @@ def _build_native_subagent_delegation_plan(
         "fallback_reason_zh": mode_info.get("fallback_reason_zh"),
         "flow_name": doc.name,
         "provenance": doc.provenance,
+        "main_entry": doc.main_entry,
+        "main_exit": doc.main_exit,
+        "waves": [[s.id for s in wave] for wave in compute_dag_waves(doc.steps)],
         "task": task,
         "default_harness": settings["harness"],
         "default_model": model_override,
@@ -1145,6 +1152,9 @@ def plan_flow_run(
         "name": doc.name,
         "description": doc.description,
         "provenance": doc.provenance,
+        "main_entry": doc.main_entry,
+        "main_exit": doc.main_exit,
+        "waves": [[s.id for s in wave] for wave in compute_dag_waves(doc.steps)],
         "agpkg_flow": doc.agpkg_flow,
         "flow_path": str(flow_path) if flow_path is not None else None,
         "target_root": str(settings["target_root"]),
@@ -3108,36 +3118,117 @@ def _execute_flow_steps(
 ) -> tuple[list[dict[str, Any]], bool]:
     traces: list[dict[str, Any]] = []
     all_ok = True
+    waves = compute_dag_waves(steps)
+    dag_mode = has_dag_dependencies(steps)
 
-    for step in steps:
+    for wave_idx, wave in enumerate(waves):
         if state.halted:
             if _is_flow_run_cancelled(state.flow_run_id, state.agpkg_home):
                 all_ok = False
             break
-        if _abort_if_cancelled(state, stage=f"step {step.id}"):
+
+        runnable: list[FlowStep] = []
+        for cand_step in wave:
+            if state.halted:
+                if _is_flow_run_cancelled(state.flow_run_id, state.agpkg_home):
+                    all_ok = False
+                break
+            if _abort_if_cancelled(state, stage=f"step {cand_step.id}"):
+                all_ok = False
+                break
+            if cand_step.when is not None:
+                metrics_now = compute_git_diff_metrics(state.workspace_dir, metric_base_commit)
+                should_run, when_eval = evaluate_condition(
+                    cand_step.when,
+                    state=state,
+                    metrics=metrics_now,
+                    current_iter=current_iter,
+                    step_id=cand_step.id,
+                )
+                if not should_run:
+                    traces.append(
+                        {
+                            "id": cand_step.id,
+                            "kind": cand_step.kind,
+                            "skipped": True,
+                            "ok": True,
+                            "when_eval": when_eval,
+                        }
+                    )
+                    continue
+            runnable.append(cand_step)
+
+        if state.halted or _is_flow_run_cancelled(state.flow_run_id, state.agpkg_home):
             all_ok = False
             break
+        if not runnable:
+            continue
 
-        if step.when is not None:
-            metrics_now = compute_git_diff_metrics(state.workspace_dir, metric_base_commit)
-            should_run, when_eval = evaluate_condition(
-                step.when,
-                state=state,
-                metrics=metrics_now,
-                current_iter=current_iter,
-                step_id=step.id,
+        if dag_mode and len(runnable) > 1:
+            wave_id = f"dag-wave-{wave_idx}"
+            _emit_flow_event(
+                state,
+                "dag_wave_started",
+                wave_index=wave_idx,
+                step_ids=[s.id for s in runnable],
             )
-            if not should_run:
-                traces.append(
-                    {
-                        "id": step.id,
-                        "kind": step.kind,
-                        "skipped": True,
-                        "ok": True,
-                        "when_eval": when_eval,
-                    }
-                )
-                continue
+            wave_res = _execute_concurrent_branches(
+                runnable,
+                container_id=wave_id,
+                max_concurrency=len(runnable),
+                fail_fast=True,
+                merge_strategy="disjoint-patch",
+                hooks=hooks,
+                state=state,
+                current_flow_dir=current_flow_dir,
+                depth=depth,
+                current_iter=current_iter,
+                in_hook=in_hook,
+            )
+            handoff_parts: list[str] = []
+            for br in wave_res["branches"]:
+                br_clean = {k: v for k, v in br.items() if k != "patch"}
+                br_clean["wave_index"] = wave_idx
+                br_clean["parallel_wave"] = True
+                traces.append(br_clean)
+                excerpt = str(br_clean.get("stdout_excerpt") or "").strip()
+                if excerpt:
+                    handoff_parts.append(f"[{br_clean.get('id')}]\n{excerpt[-600:]}")
+            if handoff_parts:
+                state.last_handoff = "\n\n".join(handoff_parts)[-1200:]
+            _emit_flow_event(
+                state,
+                "dag_wave_finished",
+                wave_index=wave_idx,
+                step_ids=[s.id for s in runnable],
+                ok=bool(wave_res["ok"]),
+                merged_files=wave_res["merged_files"],
+                error=wave_res.get("error"),
+            )
+            if not wave_res["ok"]:
+                all_ok = False
+                state.halted = True
+                state.halt_reason = wave_res.get("error") or f"DAG wave {wave_idx} failed"
+                break
+            _, post_hooks_ok = _fire_post_hooks(
+                hooks,
+                trigger="after_step",
+                state=state,
+                metric_base_commit=metric_base_commit,
+                current_flow_dir=current_flow_dir,
+                depth=depth,
+                current_iter=current_iter,
+                step_id=wave_id,
+                in_hook=in_hook,
+            )
+            if not post_hooks_ok:
+                all_ok = False
+                state.halted = True
+                state.halt_reason = f"hook failed after {wave_id}"
+                break
+            continue
+
+        step = runnable[0]
 
         if isinstance(step, LoopStep):
             loop_base_commit = _git_rev_parse(state.workspace_dir, "HEAD")
@@ -3532,26 +3623,25 @@ def _collect_branch_changes(
     return sorted(set(changed_files)), diff_proc.stdout or b"", None
 
 
-def _execute_parallel_step(
-    step: ParallelStep,
+def _execute_concurrent_branches(
+    branch_steps: Sequence[FlowStep],
     *,
+    container_id: str,
+    max_concurrency: int,
+    fail_fast: bool,
+    merge_strategy: str,
     hooks: list[HookSpec],
     state: _FlowExecState,
     current_flow_dir: Path | None,
     depth: int,
     current_iter: int,
-    metric_base_commit: str,
     in_hook: bool,
 ) -> dict[str, Any]:
-    """Execute ParallelStep branches in isolated git worktrees with fail-closed gates."""
+    """Execute concurrent steps across isolated git worktrees with fail-closed merge gates."""
     t0 = time.monotonic()
-    if _abort_if_cancelled(state, stage=f"parallel {step.id}"):
+    if _abort_if_cancelled(state, stage=f"parallel {container_id}"):
         return {
-            "id": step.id,
-            "kind": "parallel",
             "ok": False,
-            "max_concurrency": step.max_concurrency,
-            "merge_strategy": step.merge_strategy,
             "branches": [],
             "merged_files": [],
             "checkpoint": None,
@@ -3559,19 +3649,9 @@ def _execute_parallel_step(
             "duration_s": round(time.monotonic() - t0, 4),
         }
     if _workspace_is_dirty(state.workspace_dir):
-        cp_sha = _create_git_checkpoint(state.workspace_dir, f"pre-parallel:{step.id}")
-        state.checkpoints.append({"label": f"pre-parallel:{step.id}", "commit": cp_sha})
+        cp_sha = _create_git_checkpoint(state.workspace_dir, f"pre-parallel:{container_id}")
+        state.checkpoints.append({"label": f"pre-parallel:{container_id}", "commit": cp_sha})
     parent_head = _git_rev_parse(state.workspace_dir, "HEAD")
-
-    _emit_flow_event(
-        state,
-        "parallel_started",
-        step_id=step.id,
-        branch_count=len(step.steps),
-        max_concurrency=step.max_concurrency,
-        merge_strategy=step.merge_strategy,
-        fail_fast=step.fail_fast,
-    )
 
     branches_root = state.run_dir / "branches"
     meta_root = state.run_dir / "branches_meta"
@@ -3585,8 +3665,8 @@ def _execute_parallel_step(
     setup_error: str | None = None
 
     try:
-        for idx, b_step in enumerate(step.steps):
-            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{step.id}-{b_step.id}-{idx}").strip("-")
+        for idx, b_step in enumerate(branch_steps):
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{container_id}-{b_step.id}-{idx}").strip("-")
             b_ws = branches_root / slug
             b_meta = meta_root / slug
             if b_ws.exists():
@@ -3615,7 +3695,7 @@ def _execute_parallel_step(
         def _run_branch(
             idx: int, b_step: FlowStep, b_ws: Path, b_meta: Path
         ) -> dict[str, Any]:
-            if step.fail_fast and stop_event.is_set():
+            if fail_fast and stop_event.is_set():
                 return {
                     "id": b_step.id,
                     "kind": b_step.kind,
@@ -3686,7 +3766,7 @@ def _execute_parallel_step(
                     "results": res_list,
                 }
                 b_scopes: list[str] = []
-            elif isinstance(b_step, LoopStep):
+            elif isinstance(b_step, (LoopStep, ParallelStep)):
                 sub_traces, b_ok = _execute_flow_steps(
                     [b_step],
                     hooks=hooks,
@@ -3700,9 +3780,11 @@ def _execute_parallel_step(
                 branch_trace = (
                     sub_traces[0]
                     if sub_traces
-                    else {"id": b_step.id, "kind": "loop", "ok": b_ok}
+                    else {"id": b_step.id, "kind": b_step.kind, "ok": b_ok}
                 )
-                b_scopes = collect_branch_write_scopes(b_step)
+                b_scopes = (
+                    collect_branch_write_scopes(b_step) if isinstance(b_step, LoopStep) else []
+                )
             else:
                 assert isinstance(b_step, (AgentStep, WorkflowStep, GateStep))
                 step_h = b_step.harness if isinstance(b_step, (AgentStep, WorkflowStep)) else None
@@ -3737,7 +3819,7 @@ def _execute_parallel_step(
                 b_ok = bool(res.get("ok"))
                 branch_trace = {"id": b_step.id, "kind": b_step.kind, **res}
 
-            if not b_ok and step.fail_fast:
+            if not b_ok and fail_fast:
                 stop_event.set()
 
             b_manifests = _all_freeze_manifests(b_state)
@@ -3755,20 +3837,18 @@ def _execute_parallel_step(
                 "write_scopes": b_scopes,
             }
 
-        max_workers = max(1, min(step.max_concurrency, len(branch_specs)))
+        max_workers = max(1, min(max_concurrency, len(branch_specs)))
         futures_by_idx: dict[int, concurrent.futures.Future[dict[str, Any]]] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
             for idx, b_step, b_ws, b_meta in branch_specs:
                 futures_by_idx[idx] = pool.submit(_run_branch, idx, b_step, b_ws, b_meta)
 
-            if step.fail_fast:
-                done_set: set[concurrent.futures.Future[dict[str, Any]]] = set()
+            if fail_fast:
                 pending = set(futures_by_idx.values())
                 while pending:
                     just_done, pending = concurrent.futures.wait(
                         pending, return_when=concurrent.futures.FIRST_COMPLETED
                     )
-                    done_set |= just_done
                     for fut in just_done:
                         if fut.cancelled():
                             continue
@@ -3809,7 +3889,6 @@ def _execute_parallel_step(
         with contextlib.suppress(AgpkgError, OSError):
             run_git(["-C", str(state.workspace_dir), "worktree", "prune"], env=isolated_git_env())
 
-    # Gate verification before merging ANY bytes into state.workspace_dir
     gate_error: str | None = setup_error
     tamper_violations: list[dict[str, Any]] = []
     scope_violations: list[dict[str, Any]] = []
@@ -3834,7 +3913,7 @@ def _execute_parallel_step(
     if gate_error is None:
         for r in branch_results:
             c_files: list[str] = list(r.get("changed_files") or [])
-            if step.merge_strategy == "readonly-only" and c_files:
+            if merge_strategy == "readonly-only" and c_files:
                 scope_violations.append(
                     {"branch": r["id"], "files": c_files, "reason": "readonly-only forbids writes"}
                 )
@@ -3871,7 +3950,7 @@ def _execute_parallel_step(
 
     merged_checkpoint: str | None = None
     merged_files: list[str] = []
-    if gate_error is None and _abort_if_cancelled(state, stage=f"parallel {step.id} merge"):
+    if gate_error is None and _abort_if_cancelled(state, stage=f"parallel {container_id} merge"):
         gate_error = state.halt_reason
     if gate_error is None:
         combined_patch = b"".join(r["patch"] for r in branch_results if r.get("patch"))
@@ -3953,10 +4032,13 @@ def _execute_parallel_step(
                                     }
                                 )
                                 merged_checkpoint = _create_git_checkpoint(
-                                    state.workspace_dir, f"parallel:{step.id}"
+                                    state.workspace_dir, f"parallel:{container_id}"
                                 )
                                 state.checkpoints.append(
-                                    {"label": f"parallel:{step.id}", "commit": merged_checkpoint}
+                                    {
+                                        "label": f"parallel:{container_id}",
+                                        "commit": merged_checkpoint,
+                                    }
                                 )
                 except (AgpkgError, OSError, subprocess.SubprocessError) as exc:
                     _apply_state_rollback(state, parent_head)
@@ -3971,43 +4053,90 @@ def _execute_parallel_step(
         state.last_exit_code = 1
         _apply_state_rollback(state, parent_head)
         state.rollbacks.append(
-            {"reason": f"parallel {step.id} gate failed", "target_commit": parent_head}
+            {"reason": f"parallel {container_id} gate failed", "target_commit": parent_head}
         )
     else:
         state.last_exit_code = 0
         if merged_files:
             _invalidate_test_cache(state)
 
+    return {
+        "ok": par_ok,
+        "branches": branch_results,
+        "merged_files": merged_files,
+        "checkpoint": merged_checkpoint,
+        "error": gate_error,
+        "tamper_violations": tamper_violations,
+        "scope_violations": scope_violations,
+        "conflict_files": sorted(set(conflict_files)),
+        "duration_s": round(time.monotonic() - t0, 4),
+    }
+
+
+def _execute_parallel_step(
+    step: ParallelStep,
+    *,
+    hooks: list[HookSpec],
+    state: _FlowExecState,
+    current_flow_dir: Path | None,
+    depth: int,
+    current_iter: int,
+    metric_base_commit: str,
+    in_hook: bool,
+) -> dict[str, Any]:
+    """Execute ParallelStep branches in isolated git worktrees with fail-closed gates."""
+    _emit_flow_event(
+        state,
+        "parallel_started",
+        step_id=step.id,
+        branch_count=len(step.steps),
+        max_concurrency=step.max_concurrency,
+        merge_strategy=step.merge_strategy,
+        fail_fast=step.fail_fast,
+    )
+    res = _execute_concurrent_branches(
+        step.steps,
+        container_id=step.id,
+        max_concurrency=step.max_concurrency,
+        fail_fast=step.fail_fast,
+        merge_strategy=step.merge_strategy,
+        hooks=hooks,
+        state=state,
+        current_flow_dir=current_flow_dir,
+        depth=depth,
+        current_iter=current_iter,
+        in_hook=in_hook,
+    )
     sanitized_branches = [
-        {k: v for k, v in r.items() if k != "patch"} for r in branch_results
+        {k: v for k, v in r.items() if k != "patch"} for r in res["branches"]
     ]
     _emit_flow_event(
         state,
         "parallel_finished",
         step_id=step.id,
-        ok=par_ok,
-        merged_files=merged_files,
-        error=gate_error,
+        ok=res["ok"],
+        merged_files=res["merged_files"],
+        error=res["error"],
     )
     out: dict[str, Any] = {
         "id": step.id,
         "kind": "parallel",
-        "ok": par_ok,
+        "ok": res["ok"],
         "max_concurrency": step.max_concurrency,
         "merge_strategy": step.merge_strategy,
         "branches": sanitized_branches,
-        "merged_files": merged_files,
-        "checkpoint": merged_checkpoint,
-        "duration_s": round(time.monotonic() - t0, 4),
+        "merged_files": res["merged_files"],
+        "checkpoint": res["checkpoint"],
+        "duration_s": res["duration_s"],
     }
-    if gate_error is not None:
-        out["error"] = gate_error
-    if tamper_violations:
-        out["tamper_violations"] = tamper_violations
-    if scope_violations:
-        out["scope_violations"] = scope_violations
-    if conflict_files:
-        out["conflict_files"] = sorted(set(conflict_files))
+    if res["error"] is not None:
+        out["error"] = res["error"]
+    if res["tamper_violations"]:
+        out["tamper_violations"] = res["tamper_violations"]
+    if res["scope_violations"]:
+        out["scope_violations"] = res["scope_violations"]
+    if res["conflict_files"]:
+        out["conflict_files"] = res["conflict_files"]
     return out
 
 
@@ -4311,6 +4440,9 @@ def execute_flow(
                 "status": final_status.value,
                 "name": doc.name,
                 "provenance": doc.provenance,
+                "main_entry": doc.main_entry,
+                "main_exit": doc.main_exit,
+                "waves": [[s.id for s in wave] for wave in compute_dag_waves(doc.steps)],
                 "flow_path": str(flow_path) if flow_path is not None else None,
                 "target_root": str(resolved_target),
                 "agpkg_home": str(resolved_home),

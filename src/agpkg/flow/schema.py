@@ -15,6 +15,12 @@ from agpkg.lineage import RegistryEntry, list_registry
 from agpkg.schema import NAME_RE, HarnessName
 
 FLOW_SCHEMA_VERSION = 1
+DEFAULT_MAIN_ENTRY = "主代理规划、拆解任务并动态路由"
+DEFAULT_MAIN_EXIT = "主代理汇总成果、裁决冲突并最终交付"
+
+
+class FlowValidationError(RecipeValidationError):
+    """Raised when a FLOW.md or FlowDocument fails structural/DAG validation."""
 
 PrimitiveKind = Literal["agent", "workflow", "tool"]
 ToolKind = Literal["gate", "loop", "hook", "parallel"]
@@ -161,6 +167,26 @@ def _validate_write_scopes(values: list[str]) -> list[str]:
         if norm not in seen:
             seen.append(norm)
     return seen
+
+
+def _validate_after_deps(values: list[str]) -> list[str]:
+    seen: list[str] = []
+    for raw in values:
+        clean = _validate_name_segment(raw.strip().lower(), "after dependency")
+        if clean not in seen:
+            seen.append(clean)
+    return seen
+
+
+def _validate_endpoint_label(value: str, *, default: str, field_name: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return default
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError(f"Invalid control character in {field_name}")
+    if _LIKELY_RAW_SECRET_RE.match(cleaned):
+        raise ValueError(f"Refusing raw secret token inside {field_name}")
+    return cleaned
 
 
 def _normalize_repo_rel_path(rel_path: str) -> tuple[str, tuple[str, ...]] | None:
@@ -1068,6 +1094,7 @@ class AgentStep(BaseModel):
     model_profile: str | None = None
     fallback_harnesses: list[str] = Field(default_factory=list)
     write_scopes: list[str] = Field(default_factory=list)
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
@@ -1099,6 +1126,11 @@ class AgentStep(BaseModel):
     @classmethod
     def _validate_scopes(cls, v: list[str]) -> list[str]:
         return _validate_write_scopes(v)
+
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
 
     @model_validator(mode="after")
     def _validate_ref_primitive(self) -> AgentStep:
@@ -1120,6 +1152,7 @@ class WorkflowStep(BaseModel):
     model_profile: str | None = None
     fallback_harnesses: list[str] = Field(default_factory=list)
     write_scopes: list[str] = Field(default_factory=list)
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
@@ -1152,6 +1185,11 @@ class WorkflowStep(BaseModel):
     def _validate_scopes(cls, v: list[str]) -> list[str]:
         return _validate_write_scopes(v)
 
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
+
     @model_validator(mode="after")
     def _validate_ref_primitive(self) -> WorkflowStep:
         if self.ref.primitive != "workflow":
@@ -1167,12 +1205,18 @@ class GateStep(BaseModel):
     kind: Literal["gate"] = "gate"
     id: str
     ref: FlowRef
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
 
     @model_validator(mode="after")
     def _validate_ref_primitive(self) -> GateStep:
@@ -1193,12 +1237,18 @@ class ChainStep(BaseModel):
     kind: Literal["chain"] = "chain"
     id: str
     refs: list[FlowRef] = Field(min_length=2)
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
 
 
 class LoopStep(BaseModel):
@@ -1211,12 +1261,18 @@ class LoopStep(BaseModel):
     max_iters: int = Field(ge=1, le=50)
     until: ConditionSpec
     steps: list[FlowStep] = Field(min_length=1)
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
 
 
 class ParallelStep(BaseModel):
@@ -1230,12 +1286,18 @@ class ParallelStep(BaseModel):
     fail_fast: bool = False
     merge_strategy: ParallelMergeStrategy = "disjoint-patch"
     steps: list[FlowStep] = Field(min_length=1)
+    after: list[str] = Field(default_factory=list)
     when: ConditionSpec | None = None
 
     @field_validator("id")
     @classmethod
     def _validate_id(cls, v: str) -> str:
         return _validate_name_segment(v, "step id")
+
+    @field_validator("after")
+    @classmethod
+    def _validate_after(cls, v: list[str]) -> list[str]:
+        return _validate_after_deps(v)
 
 
 FlowStep = Annotated[
@@ -1307,6 +1369,82 @@ def collect_branch_write_scopes(branch: FlowStep) -> list[str]:
     return []
 
 
+def has_dag_dependencies(steps: list[FlowStep]) -> bool:
+    """Return True when any step in ``steps`` declares explicit ``after`` edges."""
+    return any(bool(s.after) for s in steps)
+
+
+def compute_dag_waves(steps: list[FlowStep]) -> list[list[FlowStep]]:
+    """Compute Kahn topological waves for ``steps`` (or sequential 1-step waves if no ``after``)."""
+    if not steps:
+        return []
+    step_by_id = {s.id: s for s in steps}
+    in_degree: dict[str, int] = {s.id: 0 for s in steps}
+    dependents: dict[str, list[str]] = {s.id: [] for s in steps}
+    order_idx = {s.id: idx for idx, s in enumerate(steps)}
+
+    for s in steps:
+        for dep in s.after:
+            if dep == s.id:
+                raise ValueError(f"Step {s.id!r} cannot depend on itself in after")
+            if dep not in step_by_id:
+                raise ValueError(
+                    f"Step {s.id!r} declares unknown sibling dependency after={dep!r}"
+                )
+            in_degree[s.id] += 1
+            dependents[dep].append(s.id)
+
+    if not has_dag_dependencies(steps):
+        return [[s] for s in steps]
+
+    waves: list[list[FlowStep]] = []
+    ready = sorted((sid for sid, deg in in_degree.items() if deg == 0), key=lambda k: order_idx[k])
+    visited = 0
+    while ready:
+        waves.append([step_by_id[sid] for sid in ready])
+        visited += len(ready)
+        next_ready: list[str] = []
+        for sid in ready:
+            for child_id in dependents[sid]:
+                in_degree[child_id] -= 1
+                if in_degree[child_id] == 0:
+                    next_ready.append(child_id)
+        ready = sorted(next_ready, key=lambda k: order_idx[k])
+
+    if visited != len(steps):
+        remaining = [s.id for s in steps if in_degree[s.id] > 0]
+        raise ValueError(
+            f"Cycle detected in step 'after' dependencies involving: {', '.join(remaining)}"
+        )
+
+    return waves
+
+
+def _validate_dag_block(steps: list[FlowStep]) -> None:
+    waves = compute_dag_waves(steps)
+    if has_dag_dependencies(steps):
+        for wave in waves:
+            if len(wave) <= 1:
+                continue
+            scoped_steps = [
+                (item.id, item_scopes)
+                for item in wave
+                if (item_scopes := collect_branch_write_scopes(item))
+            ]
+            for i, (left_id, left_scopes) in enumerate(scoped_steps):
+                for right_id, right_scopes in scoped_steps[i + 1 :]:
+                    if scopes_overlap(left_scopes, right_scopes):
+                        raise ValueError(
+                            f"Overlapping write_scopes in parallel DAG wave: "
+                            f"{left_id!r} ({left_scopes}) and {right_id!r} ({right_scopes})"
+                        )
+    for step in steps:
+        if isinstance(step, LoopStep):
+            _validate_dag_block(step.steps)
+        elif isinstance(step, ParallelStep):
+            compute_dag_waves(step.steps)
+
+
 class FlowDocument(BaseModel):
     """Canonical Intermediate Representation (IR) for a composable agpkg FLOW.md document."""
 
@@ -1321,8 +1459,28 @@ class FlowDocument(BaseModel):
         min_length=1,
     )
     execution_mode: ExecutionMode = "auto"
+    main_entry: str = DEFAULT_MAIN_ENTRY
+    main_exit: str = DEFAULT_MAIN_EXIT
     steps: list[FlowStep] = Field(min_length=1)
     hooks: list[HookSpec] = Field(default_factory=list)
+
+    @field_validator("main_entry", mode="before")
+    @classmethod
+    def _validate_main_entry(cls, v: Any) -> str:
+        if v is None:
+            return DEFAULT_MAIN_ENTRY
+        return _validate_endpoint_label(
+            str(v), default=DEFAULT_MAIN_ENTRY, field_name="main_entry"
+        )
+
+    @field_validator("main_exit", mode="before")
+    @classmethod
+    def _validate_main_exit(cls, v: Any) -> str:
+        if v is None:
+            return DEFAULT_MAIN_EXIT
+        return _validate_endpoint_label(
+            str(v), default=DEFAULT_MAIN_EXIT, field_name="main_exit"
+        )
 
     @field_validator("execution_mode", mode="before")
     @classmethod
@@ -1405,6 +1563,8 @@ class FlowDocument(BaseModel):
                 raise ValueError(f"Duplicate hook id {hook.id!r}")
             seen_hooks.add(hook.id)
 
+        _validate_dag_block(self.steps)
+
         return self
 
     def all_steps(self) -> list[FlowStep]:
@@ -1426,8 +1586,8 @@ class FlowDocument(BaseModel):
     def from_ir_dict(cls, data: dict[str, Any]) -> FlowDocument:
         """Validate and hydrate a FlowDocument from a JSON IR dictionary."""
         if not isinstance(data, dict):
-            raise RecipeValidationError("Flow IR payload must be a JSON object")
+            raise FlowValidationError("Flow IR payload must be a JSON object")
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
-            raise RecipeValidationError(f"Flow IR validation failed:\n{exc}") from exc
+            raise FlowValidationError(f"Flow IR validation failed:\n{exc}") from exc

@@ -909,3 +909,139 @@ harnesses: [claude]
         ["git", "-C", str(repo_loop), "branch", "--list", "agpkg-run/shared"], text=True
     )
     assert "agpkg-run/shared" in br_list
+
+
+def test_dag_after_parallel_waves_cycles_scopes_and_runtime_merge(tmp_path: Path) -> None:
+    import threading
+
+    from agpkg.flow.parser import format_flow_md, load_flow_md
+    from agpkg.flow.runtime import plan_flow_run
+    from agpkg.flow.schema import FlowValidationError, compute_dag_waves
+
+    repo_root = Path(__file__).resolve().parents[2]
+    builtin_dag = load_flow_md(repo_root / "flows" / "research-parallel.flow.md")
+    assert builtin_dag.name == "research-parallel"
+    waves = compute_dag_waves(builtin_dag.steps)
+    assert [[s.id for s in w] for w in waves] == [
+        ["coder", "verifier", "reviewer"],
+        ["final_gate"],
+    ]
+    assert builtin_dag.main_entry and builtin_dag.main_exit
+
+    # Custom main_entry/main_exit + after: on multiple step kinds roundtrips cleanly
+    dag_md = (
+        "---\n"
+        "agpkg_flow: 1\n"
+        "name: dag-demo\n"
+        "provenance: flow::local::dag-demo::main\n"
+        "harnesses: [claude, codex]\n"
+        'main_entry: "Planner dispatches branches"\n'
+        'main_exit: "Synthesizer merges outputs"\n'
+        "---\n\n"
+        "# dag-demo\n\n"
+        "## Flow\n"
+        "1. **plan**: `[agent] plan::local::brainstorm::main`\n"
+        "2. **b1**: `[agent] build::local::coder::main` "
+        "(after: [plan], scope: [src/**])\n"
+        "3. **b2**: `[agent] verify::local::verifier::main` "
+        "(after: [plan], scope: [tests/**])\n"
+        "4. **join**: `[tool] gate::verify` (after: [b1, b2])\n"
+    )
+    dag_doc = parse_flow_md(dag_md)
+    assert dag_doc.main_entry == "Planner dispatches branches"
+    assert dag_doc.main_exit == "Synthesizer merges outputs"
+    rt_md = format_flow_md(dag_doc)
+    assert parse_flow_md(rt_md) == dag_doc
+
+    # Reject cycles, self-dependency, unknown sibling, and overlapping wave write_scopes
+    for bad_md, pat in (
+        (
+            "---\nagpkg_flow: 1\nname: cyc\n---\n\n## Flow\n"
+            "1. **a**: `[agent] build::local::coder::main` (after: [b])\n"
+            "2. **b**: `[agent] verify::local::verifier::main` (after: [a])\n",
+            "Cycle",
+        ),
+        (
+            "---\nagpkg_flow: 1\nname: selfdep\n---\n\n## Flow\n"
+            "1. **a**: `[agent] build::local::coder::main` (after: [a])\n",
+            "itself",
+        ),
+        (
+            "---\nagpkg_flow: 1\nname: unk\n---\n\n## Flow\n"
+            "1. **a**: `[agent] build::local::coder::main` (after: [ghost])\n",
+            "unknown sibling",
+        ),
+        (
+            "---\nagpkg_flow: 1\nname: ovl\n---\n\n## Flow\n"
+            "1. **a**: `[agent] build::local::coder::main` (scope: [src/**])\n"
+            "2. **b**: `[agent] build::local::coder::main` (scope: [src/a.py])\n"
+            "3. **c**: `[tool] gate::verify` (after: [a, b])\n",
+            "Overlapping write_scopes",
+        ),
+    ):
+        with pytest.raises(FlowValidationError, match=pat):
+            parse_flow_md(bad_md)
+
+    # True concurrent execution of topological DAG wave + disjoint merge + downstream join gate
+    repo_dag = _init_parallel_repo(tmp_path, "repo-dag-waves")
+    plan = plan_flow_run(dag_doc, target_root=repo_dag, agpkg_home=tmp_path / "home-dag")
+    assert plan["waves"] == [["plan"], ["b1", "b2"], ["join"]]
+    assert plan["main_entry"] == "Planner dispatches branches"
+    assert plan["main_exit"] == "Synthesizer merges outputs"
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    seen_order: list[str] = []
+    seen_handoff: list[str] = []
+
+    def dag_exec(ref: FlowRef, ctx: dict[str, Any]) -> dict[str, Any]:
+        sid = str(ctx["step_id"])
+        ws = Path(ctx["workspace_dir"])
+        seen_order.append(sid)
+        if sid in ("b1", "b2"):
+            barrier.wait()  # Proves b1 and b2 run truly in parallel across isolated worktrees
+        if sid == "b1":
+            (ws / "src" / "a.py").write_text("def fn() -> int:\n    return 42\n", encoding="utf-8")
+            return {"ok": True, "returncode": 0, "stdout": "b1 updated src/a.py"}
+        if sid == "b2":
+            (ws / "tests" / "test_a.py").write_text(
+                "from src.a import fn\n\ndef test_a() -> None:\n    assert fn() == 42\n",
+                encoding="utf-8",
+            )
+            return {"ok": True, "returncode": 0, "stdout": "b2 updated tests/test_a.py"}
+        if sid == "join":
+            seen_handoff.append(str(ctx.get("handoff") or ""))
+        return {"ok": True, "returncode": 0}
+
+    res_dag = execute_flow(
+        dag_doc,
+        target_root=repo_dag,
+        sandbox="none",
+        agpkg_home=tmp_path / "home-dag",
+        step_executor=dag_exec,
+    )
+    assert res_dag["ok"] is True
+    assert res_dag["main_entry"] == "Planner dispatches branches"
+    assert res_dag["main_exit"] == "Synthesizer merges outputs"
+    assert res_dag["waves"] == [["plan"], ["b1", "b2"], ["join"]]
+    assert seen_order[0] == "plan"
+    assert set(seen_order[1:3]) == {"b1", "b2"}
+    assert "b1 updated src/a.py" in Path(res_dag["report_path"]).read_text(encoding="utf-8")
+    assert "return 42" in Path(res_dag["diff_path"]).read_text(encoding="utf-8")
+
+    # Fail-closed write_scope violation in parallel DAG wave rolls back cleanly
+    def bad_scope_exec(ref: FlowRef, ctx: dict[str, Any]) -> dict[str, Any]:
+        sid = str(ctx["step_id"])
+        ws = Path(ctx["workspace_dir"])
+        if sid == "b1":
+            (ws / "tests" / "test_a.py").write_text("assert False\n", encoding="utf-8")
+        return {"ok": True, "returncode": 0}
+
+    res_bad = execute_flow(
+        dag_doc,
+        target_root=repo_dag,
+        sandbox="none",
+        agpkg_home=tmp_path / "home-dag-bad",
+        step_executor=bad_scope_exec,
+    )
+    assert res_bad["ok"] is False
+    assert "write_scopes" in (res_bad.get("halt_reason") or "")

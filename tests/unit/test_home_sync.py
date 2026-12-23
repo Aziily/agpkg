@@ -14,7 +14,7 @@ import pytest
 from agpkg.errors import AgpkgError, RecipeValidationError
 from agpkg.harnesses import CustomHarnessSpec, register_custom_harness
 from agpkg.home_sync import import_agpkg_home, inspect_agpkg_home
-from agpkg.paths import atomic_write_private_text
+from agpkg.paths import atomic_write_private_text, ensure_agpkg_layout, get_flows_dir
 from agpkg.profiles import add_profile, list_profiles, load_profiles_store, use_profile
 
 
@@ -76,6 +76,21 @@ def _build_standalone_source_home(tmp_path: Path) -> Path:
     )
     os.chmod(home_dir / ".auth.json", 0o600)
 
+    # Valid shared global flow under $AGPKG_HOME/flows/
+    flows_dir = src_home / "flows"
+    flows_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(flows_dir, 0o700)
+    (flows_dir / "custom-dag.flow.md").write_text(
+        "---\n"
+        "name: custom-dag\n"
+        "---\n\n"
+        "# Custom DAG\n\n"
+        "## Flow\n\n"
+        "1. `[agent] build::local::coder::main` (scope: [src/**])\n",
+        encoding="utf-8",
+    )
+    os.chmod(flows_dir / "custom-dag.flow.md", 0o600)
+
     register_custom_harness(
         CustomHarnessSpec(
             name="dsh-local",
@@ -105,6 +120,7 @@ def test_inspect_and_import_agpkg_home_self_contained_and_no_secret_copy(tmp_pat
     assert info["harnesses"] == ["dsh-local"]
     assert info["isolated_binaries"] == ["dsh"]
     assert info["profiles"] == ["magpie"]
+    assert info["flows"] == ["custom-dag.flow.md"]
     assert info["active_profile"] == "magpie"
     assert "sk-source-session-secret-must-not-copy" not in json.dumps(info)
 
@@ -114,8 +130,12 @@ def test_inspect_and_import_agpkg_home_self_contained_and_no_secret_copy(tmp_pat
         "profiles": ["magpie"],
         "harnesses": ["dsh-local"],
         "envs": ["research-opt"],
+        "flows": ["custom-dag.flow.md"],
     }
-    assert res["skipped"] == {"profiles": [], "harnesses": [], "envs": []}
+    assert res["skipped"] == {"profiles": [], "harnesses": [], "envs": [], "flows": []}
+    assert stat.S_IMODE(get_flows_dir(tgt_home).stat().st_mode) == 0o700
+    assert stat.S_IMODE((get_flows_dir(tgt_home) / "custom-dag.flow.md").stat().st_mode) == 0o600
+    assert ensure_agpkg_layout(tgt_home) == tgt_home.resolve()
 
     # Verify permissions: 0600 stores, 0700 dirs & wrapper
     assert stat.S_IMODE((tgt_home / "profiles.json").stat().st_mode) == 0o600
@@ -182,17 +202,26 @@ def test_import_agpkg_home_overwrite_vs_skip_and_active_profile_preservation(
     use_profile("local-custom", agpkg_home=tgt_home)
     (tgt_home / "envs" / "research-opt").mkdir(parents=True, mode=0o700)
     (tgt_home / "envs" / "research-opt" / "marker.txt").write_text("keep-me", encoding="utf-8")
+    (tgt_home / "flows").mkdir(parents=True, mode=0o700, exist_ok=True)
+    (tgt_home / "flows" / "custom-dag.flow.md").write_text(
+        "---\nname: existing\n---\n\n# Existing\n\n## Flow\n\n1. `[tool] gate::verify`\n",
+        encoding="utf-8",
+    )
 
     # overwrite=False skips collisions and preserves non-default target active_profile
     res_skip = import_agpkg_home(src_home, tgt_home, overwrite=False)
     assert res_skip["skipped"]["profiles"] == ["magpie"]
     assert res_skip["skipped"]["envs"] == ["research-opt"]
+    assert res_skip["skipped"]["flows"] == ["custom-dag.flow.md"]
     assert res_skip["imported"]["harnesses"] == ["dsh-local"]
     assert load_profiles_store(tgt_home).active_profile == "local-custom"
     assert load_profiles_store(tgt_home).profiles["magpie"].fast_model == "old-fast"
     assert (tgt_home / "envs" / "research-opt" / "marker.txt").read_text(
         encoding="utf-8"
     ) == "keep-me"
+    assert "name: existing" in (tgt_home / "flows" / "custom-dag.flow.md").read_text(
+        encoding="utf-8"
+    )
 
     # Second run skips dsh-local too when overwrite=False
     res_skip2 = import_agpkg_home(src_home, tgt_home, include=("harnesses",), overwrite=False)
@@ -205,7 +234,11 @@ def test_import_agpkg_home_overwrite_vs_skip_and_active_profile_preservation(
         "profiles": ["magpie"],
         "harnesses": ["dsh-local"],
         "envs": ["research-opt"],
+        "flows": ["custom-dag.flow.md"],
     }
+    assert "name: custom-dag" in (tgt_home / "flows" / "custom-dag.flow.md").read_text(
+        encoding="utf-8"
+    )
     assert (
         load_profiles_store(tgt_home).profiles["magpie"].fast_model
         == "cursor/gemini-4-neon@300k"
@@ -285,3 +318,18 @@ def test_home_sync_rejects_symlinks_home_self_import_and_raw_secrets(tmp_path: P
     )
     with pytest.raises(AgpkgError, match="Invalid profile"):
         import_agpkg_home(bad_prof_src, tgt_clean, include=("profiles",))
+
+    # Reject symlinked flow and raw-secret poisoned flow
+    bad_flow_src = tmp_path / "src-bad-flows"
+    (bad_flow_src / "flows").mkdir(parents=True, mode=0o700)
+    (bad_flow_src / "flows" / "sym.flow.md").symlink_to(outside)
+    with pytest.raises(AgpkgError, match="symlink"):
+        import_agpkg_home(bad_flow_src, tgt_clean, include=("flows",))
+    (bad_flow_src / "flows" / "sym.flow.md").unlink()
+    (bad_flow_src / "flows" / "secret.flow.md").write_text(
+        "---\nname: bad\n---\n\n## Flow\n\n1. `[agent] build::local::coder::main`: "
+        "sk-ant-api03-RAWSecretKey12345\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AgpkgError, match="secret"):
+        import_agpkg_home(bad_flow_src, tgt_clean, include=("flows",))

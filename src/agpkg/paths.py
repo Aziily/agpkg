@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from agpkg.errors import RecipeValidationError, RunStateError
+from agpkg.errors import AgpkgError, RecipeValidationError, RunStateError
 from agpkg.redaction import (
     collect_sorted_env_secrets,
     redact_secrets,
@@ -88,6 +88,11 @@ def get_registry_dir(agpkg_home: Path | None = None) -> Path:
     return get_agpkg_home(agpkg_home) / "registry"
 
 
+def get_flows_dir(agpkg_home: Path | None = None) -> Path:
+    """Return the shared global workflows directory under $AGPKG_HOME/flows."""
+    return get_agpkg_home(agpkg_home) / "flows"
+
+
 def get_flow_workspace_dir(target_root: Path) -> Path:
     """Return the project-local fixed registry workspace root (``<target>/.agpkg``)."""
     raw_target = Path(target_root).expanduser()
@@ -112,10 +117,15 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def ensure_agpkg_layout(agpkg_home: Path | None = None) -> Path:
-    """Ensure store/, envs/, runs/, cache/ exist under AGPKG_HOME."""
+    """Ensure store/, envs/, runs/, cache/, flows/ exist under AGPKG_HOME."""
     root = get_agpkg_home(agpkg_home)
-    for sub in ("store", "envs", "runs", "cache"):
-        (root / sub).mkdir(parents=True, exist_ok=True)
+    for sub in ("store", "envs", "runs", "cache", "flows"):
+        sub_dir = root / sub
+        if sub_dir.is_symlink():
+            raise AgpkgError(f"Refusing symlinked AGPKG_HOME directory: {sub_dir}")
+        sub_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if sub == "flows":
+            os.chmod(sub_dir, 0o700)
     return root
 
 

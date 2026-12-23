@@ -19,6 +19,7 @@ from agpkg.flow.schema import (
     LoopStep,
     ParallelStep,
     WorkflowStep,
+    compute_dag_waves,
     validate_optional_model_name,
 )
 
@@ -329,11 +330,16 @@ def _render_ssr_summary(doc: FlowDocument) -> str:
             )
         hooks_html = f'<ul class="ssr-hooks">{"".join(hook_items)}</ul>'
     name_esc = _escape_html(doc.name)
+    entry_esc = _escape_html(doc.main_entry)
+    exit_esc = _escape_html(doc.main_exit)
+    wave_count = len(compute_dag_waves(doc.steps))
     return (
         f'<div id="ssr-fallback" class="ssr-fallback">'
-        f'<div class="ssr-head"><strong>{name_esc}</strong></div>'
+        f'<div class="ssr-head"><strong>{name_esc}</strong> ({wave_count} waves)</div>'
         f'<div class="ssr-provenance-pills">{pills}</div>'
+        f'<div class="ssr-endpoint"><strong>START</strong>: {entry_esc}</div>'
         f'<ol class="ssr-steps">{steps_html}</ol>'
+        f'<div class="ssr-endpoint"><strong>END</strong>: {exit_esc}</div>'
         f"{hooks_html}"
         f"</div>"
     )
@@ -477,11 +483,11 @@ code, pre, .mono {
   top: 14px;
   left: 14px;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 6px 0 13px;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  max-width: min(260px, calc(100vw - 380px));
+  max-width: min(310px, calc(100vw - 340px));
 }
 .title-dot {
   width: 7px;
@@ -1200,7 +1206,7 @@ body.drawer-open .pill-actions {
 .ssr-hidden { display: none; }
 
 @media (max-width: 760px) {
-  .pill-title { top: 10px; left: 10px; max-width: calc(100vw - 310px); }
+  .pill-title { top: 10px; left: 10px; max-width: calc(100vw - 270px); }
   .pill-actions { top: 10px; right: 10px; gap: 1px; }
   .pill-btn { padding: 0 7px; font-size: 11.5px; }
   .pill-btn.mode-btn { max-width: 120px; }
@@ -1222,6 +1228,8 @@ _JS_TEMPLATE = r"""
   const LIKELY_SECRET_RE =
     /^(?:sk-|gh[opusr]_|github_pat_|AIza[0-9A-Za-z_-]{10}|AKIA[0-9A-Z]{16}|hf_|xox[baprs]-|bearer\s+)/i;
   const EXEC_MODES = ["auto", "cross-harness", "native-subagent"];
+  const DEFAULT_MAIN_ENTRY = "主代理规划、拆解任务并动态路由";
+  const DEFAULT_MAIN_EXIT = "主代理汇总成果、裁决冲突并最终交付";
 
   const I18N = {
     zh: {
@@ -1278,6 +1286,13 @@ _JS_TEMPLATE = r"""
       addHook: "+ 钩子",
       metaHint: "点击画布中的任意节点即可编辑，或在下方配置流程元信息与执行模式。",
       flowName: "流程名称",
+      mainEntryLabel: "起点 · 主代理职责 (main_entry)",
+      mainExitLabel: "终点 · 主代理职责 (main_exit)",
+      mainEntryBadge: "起点 · 主代理",
+      mainExitBadge: "终点 · 主代理",
+      dagWaveBadge: "并发波次",
+      afterDepsLabel: "前置依赖步骤 (after，逗号分隔兄弟步骤 ID)",
+      afterDepsPlaceholder: "可选，如 coder, verifier",
       provenance: "血统坐标 (kind::source::name::branch)",
       description: "流程描述",
       applyMeta: "应用元信息",
@@ -1389,6 +1404,13 @@ _JS_TEMPLATE = r"""
       metaHint:
         "Click any node on the canvas to edit it, or update flow metadata & execution mode below.",
       flowName: "Flow Name",
+      mainEntryLabel: "Start · Main Agent (main_entry)",
+      mainExitLabel: "End · Main Agent (main_exit)",
+      mainEntryBadge: "START · MAIN AGENT",
+      mainExitBadge: "END · MAIN AGENT",
+      dagWaveBadge: "PARALLEL WAVE",
+      afterDepsLabel: "After Dependencies (comma-separated sibling IDs)",
+      afterDepsPlaceholder: "optional, e.g. coder, verifier",
       provenance: "Provenance (kind::source::name::branch)",
       description: "Description",
       applyMeta: "Apply Metadata",
@@ -2006,6 +2028,9 @@ _JS_TEMPLATE = r"""
           "max=" + step.max_iters,
           "until: " + formatCodeSpan(step.until.raw)
         ];
+        if (step.after && step.after.length) {
+          params.push("after: [" + step.after.join(", ") + "]");
+        }
         if (step.when) params.push("when: " + formatCodeSpan(step.when.raw));
         out.push(pad + marker + " " + idTag + "`[tool] loop` (" + params.join(", ") + "):");
         out.push.apply(
@@ -2015,11 +2040,14 @@ _JS_TEMPLATE = r"""
         return;
       }
       if (step.kind === "parallel") {
-        const params = ["concurrency=" + (step.max_concurrency || 3)];
-        if (step.merge_strategy && step.merge_strategy !== "disjoint-patch") {
-          params.push("merge=" + step.merge_strategy);
-        }
+        const params = [
+          "concurrency=" + (step.max_concurrency || 4),
+          "merge=" + (step.merge_strategy || "disjoint-patch")
+        ];
         if (step.fail_fast) params.push("fail_fast=true");
+        if (step.after && step.after.length) {
+          params.push("after: [" + step.after.join(", ") + "]");
+        }
         if (step.when) params.push("when: " + formatCodeSpan(step.when.raw));
         out.push(pad + marker + " " + idTag + "`[tool] parallel` (" + params.join(", ") + "):");
         out.push.apply(
@@ -2037,6 +2065,9 @@ _JS_TEMPLATE = r"""
         body = formatRefMd(step.ref, canonicalRefs, compactRefs);
       }
       const attrs = [];
+      if (step.after && step.after.length) {
+        attrs.push("after: [" + step.after.join(", ") + "]");
+      }
       if (step.harness) attrs.push("harness: " + step.harness);
       if (step.model) {
         const needsSpan = /[(),`\[\]]/.test(step.model);
@@ -2066,6 +2097,12 @@ _JS_TEMPLATE = r"""
     ];
     if (doc.execution_mode && doc.execution_mode !== "auto") {
       lines.push("execution_mode: " + doc.execution_mode);
+    }
+    if (doc.main_entry && doc.main_entry !== DEFAULT_MAIN_ENTRY) {
+      lines.push("main_entry: " + JSON.stringify(doc.main_entry));
+    }
+    if (doc.main_exit && doc.main_exit !== DEFAULT_MAIN_EXIT) {
+      lines.push("main_exit: " + JSON.stringify(doc.main_exit));
     }
     lines.push(
       "---",
@@ -2191,9 +2228,11 @@ _JS_TEMPLATE = r"""
     }
   })();
   const initialLangAttr = document.documentElement.getAttribute("data-default-lang");
+  const initialEmbeddedAttr = document.documentElement.getAttribute("data-embedded");
   const state = {
     doc: JSON.parse(irScriptEl.textContent),
     lang: initialLangAttr === "en" ? "en" : "zh",
+    embedded: initialEmbeddedAttr === "true",
     provMode: "full",
     theme: "light",
     drawerOpen: false,
@@ -2486,6 +2525,63 @@ _JS_TEMPLATE = r"""
     return h;
   }
 
+  function computeDagWavesJS(steps) {
+    if (!steps || !steps.length) return [];
+    const byId = new Map();
+    const inDeg = new Map();
+    const depsOut = new Map();
+    const orderIdx = new Map();
+    steps.forEach(function (st, idx) {
+      byId.set(st.id, st);
+      inDeg.set(st.id, 0);
+      depsOut.set(st.id, []);
+      orderIdx.set(st.id, idx);
+    });
+    let hasDag = false;
+    steps.forEach(function (st) {
+      const afterList = Array.isArray(st.after) ? st.after : [];
+      if (afterList.length) hasDag = true;
+      afterList.forEach(function (depId) {
+        if (depId === st.id) {
+          throw new Error("Step '" + st.id + "' cannot depend on itself");
+        }
+        if (!byId.has(depId)) {
+          throw new Error("Step '" + st.id + "' depends on unknown step '" + depId + "'");
+        }
+        inDeg.set(st.id, (inDeg.get(st.id) || 0) + 1);
+        depsOut.get(depId).push(st.id);
+      });
+    });
+    if (!hasDag) {
+      return steps.map(function (st) { return [st]; });
+    }
+    const waves = [];
+    let ready = [];
+    inDeg.forEach(function (deg, sid) {
+      if (deg === 0) ready.push(sid);
+    });
+    ready.sort(function (a, b) { return orderIdx.get(a) - orderIdx.get(b); });
+    let visited = 0;
+    while (ready.length) {
+      waves.push(ready.map(function (sid) { return byId.get(sid); }));
+      visited += ready.length;
+      const nextReady = [];
+      ready.forEach(function (sid) {
+        (depsOut.get(sid) || []).forEach(function (cid) {
+          const nd = (inDeg.get(cid) || 0) - 1;
+          inDeg.set(cid, nd);
+          if (nd === 0) nextReady.push(cid);
+        });
+      });
+      nextReady.sort(function (a, b) { return orderIdx.get(a) - orderIdx.get(b); });
+      ready = nextReady;
+    }
+    if (visited !== steps.length) {
+      throw new Error("Cycle detected in step 'after' dependencies");
+    }
+    return waves;
+  }
+
   function measureParallelHeaderHeight(step, boxW) {
     const maxChars = Math.max(24, Math.floor((boxW - 56) / 6.7));
     let h = 44;
@@ -2509,6 +2605,20 @@ _JS_TEMPLATE = r"""
     }
     if (step.kind === "parallel") {
       const headH = measureParallelHeaderHeight(step, boxW);
+      const count = step.steps ? step.steps.length : 0;
+      if (count >= 2 && boxW >= 540) {
+        const cols = Math.min(3, count);
+        const childW = Math.floor((boxW - 44 - (cols - 1) * 18) / cols);
+        let rowsH = 0;
+        for (let i = 0; i < count; i += cols) {
+          let rowH = 0;
+          for (let j = i; j < Math.min(count, i + cols); j++) {
+            rowH = Math.max(rowH, measureStepHeight(step.steps[j], childW));
+          }
+          rowsH += rowH + (i + cols < count ? 18 : 0);
+        }
+        return headH + rowsH + 34;
+      }
       const childW = boxW - 56;
       let inner = 0;
       step.steps.forEach(function (child, i) {
@@ -2586,8 +2696,26 @@ _JS_TEMPLATE = r"""
     svg.appendChild(rootG);
 
     const hasHooks = state.doc.hooks && state.doc.hooks.length > 0;
+    let waves = [];
+    try {
+      waves = computeDagWavesJS(state.doc.steps || []);
+    } catch (_dagErr) {
+      waves = (state.doc.steps || []).map(function (st) { return [st]; });
+    }
+    const dagMode = (state.doc.steps || []).some(function (st) {
+      return Array.isArray(st.after) && st.after.length > 0;
+    });
+    const maxWaveCount = waves.reduce(function (m, w) { return Math.max(m, w.length); }, 1);
+    const hasWideParallelBlock = (state.doc.steps || []).some(function (st) {
+      return st.kind === "parallel" && st.steps && st.steps.length >= 2;
+    });
     const spineX = 24;
-    const spineW = 480;
+    const baseSpineW = hasWideParallelBlock ? 640 : 480;
+    const dagColGap = 22;
+    const dagCardW = maxWaveCount >= 3 ? 256 : 292;
+    const spineW = maxWaveCount > 1
+      ? Math.max(baseSpineW, maxWaveCount * dagCardW + (maxWaveCount - 1) * dagColGap)
+      : baseSpineW;
     const hookGap = 68;
     const hookX = spineX + spineW + hookGap;
     const hookW = 340;
@@ -2602,17 +2730,80 @@ _JS_TEMPLATE = r"""
 
     let curY = 20;
 
-    // Minimal Start Node
+    // Explicit Main-Agent Entry Card Node
     const cx = spineX + spineW / 2;
-    rootG.appendChild(svgEl("circle", {
-      cx: cx, cy: curY + 8, r: 6.5,
-      fill: "var(--accent)", stroke: "var(--surface)", "stroke-width": "2"
-    }));
-    curY += 16;
+    function renderMainEndpointCard(isEntry, titleText, topY) {
+      const cardW = Math.min(spineW, 420);
+      const cardX = cx - cardW / 2;
+      const maxChars = Math.max(20, Math.floor((cardW - 36) / 7.2));
+      const textLines = wrapTextLines(titleText, maxChars);
+      const cardH = 38 + Math.max(1, textLines.length) * 18 + 10;
+      const epCol = isEntry ? "var(--accent)" : "var(--hook)";
+      const epBg = isEntry
+        ? (state.theme === "dark" ? "rgba(59,130,246,0.14)" : "rgba(59,130,246,0.08)")
+        : (state.theme === "dark" ? "rgba(16,185,129,0.14)" : "rgba(16,185,129,0.09)");
+      const epG = svgEl("g", { class: "node-group" });
+      epG.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        state.selected = null;
+        renderAll();
+      });
+      epG.addEventListener("dblclick", function (ev) {
+        ev.stopPropagation();
+        state.selected = null;
+        openDrawer("edit");
+      });
+      epG.appendChild(svgEl("rect", {
+        x: cardX, y: topY, width: cardW, height: cardH, rx: 14,
+        fill: "var(--surface)", stroke: epCol, "stroke-width": "1.6",
+        filter: "url(#card-shadow)", class: "node-card node-card-outline"
+      }));
+      epG.appendChild(svgEl("rect", {
+        x: cardX, y: topY + 8, width: 4.5, height: cardH - 16, rx: 2, fill: epCol
+      }));
+      drawInlinePillSVG(
+        epG, cardX + 14, topY + 10,
+        isEntry ? t("mainEntryBadge") : t("mainExitBadge"),
+        epCol, epBg, false
+      );
+      textLines.forEach(function (ln, idx) {
+        epG.appendChild(svgEl("text", {
+          x: cardX + 16, y: topY + 46 + idx * 18,
+          fill: "var(--text-strong)", "font-size": "13", "font-weight": "600"
+        }, ln));
+      });
+      rootG.appendChild(epG);
+      return cardH;
+    }
+
+    const startH = renderMainEndpointCard(
+      true,
+      state.doc.main_entry || DEFAULT_MAIN_ENTRY,
+      curY
+    );
+    const startPort = { x: cx, y: curY + startH };
+    curY += startH;
 
     function drawArrowLine(x1, y1, x2, y2, simHighlighted) {
       rootG.appendChild(svgEl("line", {
         x1: x1, y1: y1, x2: x2, y2: y2 - 2,
+        class: simHighlighted ? "edge-line edge-sim-active" : "edge-line",
+        "marker-end": simHighlighted ? "url(#arrow-active)" : "url(#arrow-edge)"
+      }));
+    }
+
+    function drawDagBezierEdge(x1, y1, x2, y2, simHighlighted) {
+      if (Math.abs(x1 - x2) < 2) {
+        drawArrowLine(x1, y1, x2, y2, simHighlighted);
+        return;
+      }
+      const midY = (y1 + y2) / 2;
+      const d = "M " + x1 + " " + y1 +
+        " C " + x1 + " " + midY + ", " +
+        x2 + " " + midY + ", " +
+        x2 + " " + (y2 - 3);
+      rootG.appendChild(svgEl("path", {
+        d: d,
         class: simHighlighted ? "edge-line edge-sim-active" : "edge-line",
         "marker-end": simHighlighted ? "url(#arrow-active)" : "url(#arrow-edge)"
       }));
@@ -2791,6 +2982,40 @@ _JS_TEMPLATE = r"""
           });
         }
         rootG.appendChild(parG);
+
+        const countP = step.steps ? step.steps.length : 0;
+        if (countP >= 2 && w >= 540) {
+          const colsP = Math.min(3, countP);
+          const gapXP = 18;
+          const childWP = Math.floor((w - 44 - (colsP - 1) * gapXP) / colsP);
+          let curYP = y + headH + 14;
+          const forkY = y + headH - 2;
+          const mergeY = y + h - 8;
+          const parentMidX = x + w / 2;
+          for (let i = 0; i < countP; i += colsP) {
+            const rowSlice = step.steps.slice(i, i + colsP);
+            const rowW = rowSlice.length * childWP + (rowSlice.length - 1) * gapXP;
+            const rowStartX = x + (w - rowW) / 2;
+            let rowMaxH = 0;
+            rowSlice.forEach(function (chStep) {
+              rowMaxH = Math.max(rowMaxH, measureStepHeight(chStep, childWP));
+            });
+            rowSlice.forEach(function (chStep, colIdx) {
+              const cxP = rowStartX + colIdx * (childWP + gapXP);
+              const childMidX = cxP + childWP / 2;
+              if (i === 0) {
+                drawDagBezierEdge(parentMidX, forkY, childMidX, curYP, state.simActive && active);
+              }
+              const actualCh = renderStepNode(chStep, cxP, curYP, childWP, active);
+              if (i + colsP >= countP) {
+                drawDagBezierEdge(childMidX, curYP + actualCh, parentMidX, mergeY,
+                  state.simActive && active);
+              }
+            });
+            curYP += rowMaxH + 18;
+          }
+          return h;
+        }
 
         let cyP = y + headH;
         const childXP = x + 18;
@@ -3163,27 +3388,135 @@ _JS_TEMPLATE = r"""
       return h;
     }
 
-    // Render Main Spine
-    state.doc.steps.forEach(function (step) {
-      drawArrowLine(cx, curY, cx, curY + 26, state.simActive);
-      curY += 26;
-      const sh = renderStepNode(step, spineX, curY, spineW, true);
-      curY += sh;
+    // Render Topological DAG Waves / Spine
+    const nodeBoxes = new Map();
+    const outDepCounts = new Map();
+    (state.doc.steps || []).forEach(function (st) {
+      outDepCounts.set(st.id, 0);
+    });
+    (state.doc.steps || []).forEach(function (st) {
+      (st.after || []).forEach(function (depId) {
+        if (outDepCounts.has(depId)) {
+          outDepCounts.set(depId, outDepCounts.get(depId) + 1);
+        }
+      });
+    });
+
+    let prevSeqPort = startPort;
+    const waveGapY = 34;
+
+    waves.forEach(function (wave, wIdx) {
+      curY += waveGapY;
+      if (wave.length === 1) {
+        const step = wave[0];
+        const cardW = step.kind === "parallel" ? Math.min(spineW, 640) : Math.min(spineW, 480);
+        const cardX = cx - cardW / 2;
+        const topPort = { x: cx, y: curY };
+
+        if (dagMode) {
+          const deps = (step.after && step.after.length) ? step.after : [];
+          if (!deps.length) {
+            drawDagBezierEdge(startPort.x, startPort.y, topPort.x, topPort.y, state.simActive);
+          } else {
+            deps.forEach(function (depId) {
+              const srcBox = nodeBoxes.get(depId);
+              if (srcBox) {
+                drawDagBezierEdge(srcBox.botX, srcBox.botY, topPort.x, topPort.y, state.simActive);
+              }
+            });
+          }
+        } else {
+          drawDagBezierEdge(prevSeqPort.x, prevSeqPort.y, topPort.x, topPort.y, state.simActive);
+        }
+
+        const sh = renderStepNode(step, cardX, curY, cardW, true);
+        const botPort = { x: cx, y: curY + sh };
+        nodeBoxes.set(step.id, {
+          topX: topPort.x, topY: topPort.y,
+          botX: botPort.x, botY: botPort.y,
+          rightX: cardX + cardW, midY: curY + sh / 2
+        });
+        prevSeqPort = botPort;
+        curY += sh;
+      } else {
+        const n = wave.length;
+        const colW = Math.min(300, Math.max(240, Math.floor((spineW - (n - 1) * dagColGap) / n)));
+        const rowTotalW = n * colW + (n - 1) * dagColGap;
+        const rowX = cx - rowTotalW / 2;
+        let maxWaveH = 0;
+        wave.forEach(function (st) {
+          maxWaveH = Math.max(maxWaveH, measureStepHeight(st, colW));
+        });
+
+        // Wave backdrop band
+        const waveFg = state.theme === "dark" ? "#38bdf8" : "#0369a1";
+        const waveBg = state.theme === "dark"
+          ? "rgba(56,189,248,0.06)" : "rgba(14,165,233,0.05)";
+        const bandPadX = 12;
+        const bandTopY = curY - 20;
+        rootG.appendChild(svgEl("rect", {
+          x: rowX - bandPadX, y: bandTopY,
+          width: rowTotalW + bandPadX * 2, height: maxWaveH + 30,
+          rx: 14, fill: waveBg, stroke: waveFg, "stroke-opacity": "0.28",
+          "stroke-width": "1.1", "stroke-dasharray": "5 3"
+        }));
+        drawInlinePillSVG(
+          rootG, rowX, bandTopY - 9,
+          t("dagWaveBadge") + " #" + (wIdx + 1) + " (" + n + "\u00d7)",
+          waveFg, state.theme === "dark" ? "#0f172a" : "#ffffff", false
+        );
+
+        wave.forEach(function (step, colIdx) {
+          const sx = rowX + colIdx * (colW + dagColGap);
+          const topX = sx + colW / 2;
+          const topY = curY + 2;
+          const deps = (step.after && step.after.length) ? step.after : [];
+          if (!deps.length) {
+            drawDagBezierEdge(startPort.x, startPort.y, topX, topY, state.simActive);
+          } else {
+            deps.forEach(function (depId) {
+              const srcBox = nodeBoxes.get(depId);
+              if (srcBox) {
+                drawDagBezierEdge(srcBox.botX, srcBox.botY, topX, topY, state.simActive);
+              }
+            });
+          }
+          const sh = renderStepNode(step, sx, topY, colW, true);
+          nodeBoxes.set(step.id, {
+            topX: topX, topY: topY,
+            botX: topX, botY: topY + sh,
+            rightX: sx + colW, midY: topY + sh / 2
+          });
+        });
+        curY += maxWaveH + 10;
+      }
     });
 
     anchors.before_promote = { x: spineX + spineW, y: Math.max(60, curY - 24) };
-    drawArrowLine(cx, curY, cx, curY + 26, state.simActive);
-    curY += 26;
+    curY += waveGapY;
+    const endTopPort = { x: cx, y: curY };
 
-    // Minimal Terminal Node (double concentric ring)
-    rootG.appendChild(svgEl("circle", {
-      cx: cx, cy: curY + 9, r: 9,
-      fill: "var(--surface)", stroke: "var(--hook)", "stroke-width": "1.8"
-    }));
-    rootG.appendChild(svgEl("circle", {
-      cx: cx, cy: curY + 9, r: 4.5, fill: "var(--hook)"
-    }));
-    const spineEndY = curY + 34;
+    if (dagMode) {
+      const sinks = (state.doc.steps || []).filter(function (st) {
+        return (outDepCounts.get(st.id) || 0) === 0;
+      });
+      sinks.forEach(function (st) {
+        const sBox = nodeBoxes.get(st.id);
+        if (sBox) {
+          drawDagBezierEdge(sBox.botX, sBox.botY, endTopPort.x, endTopPort.y, state.simActive);
+        }
+      });
+    } else {
+      drawDagBezierEdge(prevSeqPort.x, prevSeqPort.y, endTopPort.x, endTopPort.y, state.simActive);
+    }
+
+    // Explicit Main-Agent Exit Card Node
+    const endH = renderMainEndpointCard(
+      false,
+      state.doc.main_exit || DEFAULT_MAIN_EXIT,
+      curY
+    );
+    const spineEndY = curY + endH + 24;
 
     // Render Floating Hook Cards on Right (only if hooks exist — zero empty clutter!)
     let maxHookY = 0;
@@ -4455,6 +4788,12 @@ _JS_TEMPLATE = r"""
     container.appendChild(modeWrap);
 
     const nameInput = el("input", { value: state.doc.name });
+    const entryInput = el("input", {
+      value: state.doc.main_entry || DEFAULT_MAIN_ENTRY
+    });
+    const exitInput = el("input", {
+      value: state.doc.main_exit || DEFAULT_MAIN_EXIT
+    });
     const provInput = el("input", { value: state.doc.provenance });
     const descInput = el("textarea", { rows: "5" });
     descInput.value = state.doc.description || "";
@@ -4465,6 +4804,8 @@ _JS_TEMPLATE = r"""
       container.appendChild(wrap);
     }
     addField(t("flowName"), nameInput);
+    addField(t("mainEntryLabel"), entryInput);
+    addField(t("mainExitLabel"), exitInput);
     addField(t("provenance"), provInput);
     addField(t("description"), descInput);
 
@@ -4480,6 +4821,8 @@ _JS_TEMPLATE = r"""
         return;
       }
       state.doc.name = n;
+      state.doc.main_entry = entryInput.value.trim() || DEFAULT_MAIN_ENTRY;
+      state.doc.main_exit = exitInput.value.trim() || DEFAULT_MAIN_EXIT;
       state.doc.provenance = p;
       state.doc.description = descInput.value.trim();
       state.doc.execution_mode = selectedMode;
@@ -4550,6 +4893,7 @@ _JS_TEMPLATE = r"""
           clearErr();
           step.refs = updatedRefs;
           syncEmbeddedIR();
+          postEmbeddedChange();
           renderTopology();
           updateMarkdownPreview();
           if (msg) showToast(msg);
@@ -4669,6 +5013,43 @@ _JS_TEMPLATE = r"""
     const whenBuilder = createConditionBuilder(step.when, { allowEmpty: true });
     addField(t("whenCondLabel"), whenBuilder.element);
 
+    const siblingIds = (loc.list || []).map(function (s) { return s.id; }).filter(function (id) {
+      return id !== step.id;
+    });
+    const afterInput = el("input", {
+      value: (step.after || []).join(", "),
+      placeholder: t("afterDepsPlaceholder")
+    });
+    const afterBox = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
+    if (siblingIds.length) {
+      const afterChips = el("div", { class: "chip-row" });
+      function syncAfterChips() {
+        clearNode(afterChips);
+        const curSet = new Set(afterInput.value.split(",").map(function (s) {
+          return s.trim();
+        }).filter(Boolean));
+        siblingIds.forEach(function (sibId) {
+          const btn = el("button", {
+            type: "button",
+            class: "chip-btn compact mono" + (curSet.has(sibId) ? " active" : "")
+          }, sibId);
+          btn.addEventListener("click", function () {
+            if (curSet.has(sibId)) curSet.delete(sibId);
+            else curSet.add(sibId);
+            afterInput.value = Array.from(curSet).join(", ");
+            syncAfterChips();
+          });
+          afterChips.appendChild(btn);
+        });
+      }
+      afterInput.addEventListener("input", syncAfterChips);
+      syncAfterChips();
+      afterBox.append(afterChips, afterInput);
+    } else {
+      afterBox.append(afterInput);
+    }
+    addField(t("afterDepsLabel"), afterBox);
+
     const actions = el("div", { class: "btn-row" });
     const applyBtn = el("button", { class: "btn primary sm", type: "button" }, t("applyBtn"));
     applyBtn.addEventListener("click", function () {
@@ -4680,6 +5061,16 @@ _JS_TEMPLATE = r"""
         existing.delete(step.id);
         if (existing.has(newId)) throw new Error("Duplicate step id '" + newId + "'");
 
+        const newAfter = [];
+        afterInput.value.split(",").map(function (s) {
+          return s.trim().toLowerCase();
+        }).filter(Boolean).forEach(function (depId) {
+          if (!NAME_RE.test(depId)) throw new Error("Invalid dependency id '" + depId + "'");
+          if (newAfter.indexOf(depId) === -1) newAfter.push(depId);
+        });
+        const oldAfter = Array.isArray(step.after) ? step.after.slice() : [];
+        const oldId = step.id;
+
         const newWhen = whenBuilder.getCondition();
 
         if (step.kind === "loop") {
@@ -4687,6 +5078,7 @@ _JS_TEMPLATE = r"""
           if (isNaN(m) || m < 1 || m > 50) throw new Error("max_iters must be 1..50");
           const newUntil = untilBuilder.getCondition();
           step.id = newId;
+          step.after = newAfter;
           step.max_iters = m;
           step.until = newUntil;
           step.when = newWhen;
@@ -4696,6 +5088,7 @@ _JS_TEMPLATE = r"""
             throw new Error("max_concurrency must be 1..16");
           }
           step.id = newId;
+          step.after = newAfter;
           step.max_concurrency = conc;
           step.merge_strategy = parMergeValue;
           step.fail_fast = Boolean(parFailFastInput.checked);
@@ -4704,9 +5097,11 @@ _JS_TEMPLATE = r"""
           const parsedRefs = chainEditor.getRefs();
           if (parsedRefs.length < 2) throw new Error("Chain requires >= 2 refs");
           step.id = newId;
+          step.after = newAfter;
           step.refs = parsedRefs;
           step.when = newWhen;
         } else {
+          step.after = newAfter;
           const parsedRef = refPicker.getParsedRef();
           step.id = newId;
           step.kind = isGateRef(parsedRef) ? "gate" : parsedRef.primitive;
@@ -4739,6 +5134,13 @@ _JS_TEMPLATE = r"""
               step.write_scopes = parseScopeListJS(scopesInput.value);
             }
           }
+        }
+        try {
+          computeDagWavesJS(loc.list);
+        } catch (dagErr) {
+          step.id = oldId;
+          step.after = oldAfter;
+          throw dagErr;
         }
         state.selected = { type: "step", id: step.id };
         commitAndRender(t("savedPrefix") + step.id);
@@ -4835,6 +5237,7 @@ _JS_TEMPLATE = r"""
         clearErr();
         hook.run = updatedRefs;
         syncEmbeddedIR();
+        postEmbeddedChange();
         renderTopology();
         updateMarkdownPreview();
         if (msg) showToast(msg);
@@ -4904,9 +5307,20 @@ _JS_TEMPLATE = r"""
       state.sim.files_changed + t("simFilesUnit");
   }
 
+  function postEmbeddedChange() {
+    if (state.embedded && window.parent && window.parent !== window) {
+      window.parent.postMessage({
+        type: "agpkg-flow-studio:change",
+        markdown: formatFlowMd(state.doc, false, false),
+        flowName: state.doc.name
+      }, "*");
+    }
+  }
+
   function commitAndRender(toastMsg) {
     syncEmbeddedIR();
     renderAll();
+    postEmbeddedChange();
     if (toastMsg) showToast(toastMsg);
   }
 
@@ -4934,6 +5348,7 @@ _JS_TEMPLATE = r"""
     const clone = document.documentElement.cloneNode(true);
     clone.removeAttribute("data-theme");
     clone.setAttribute("data-default-lang", state.lang);
+    clone.setAttribute("data-embedded", "false");
     clone.setAttribute("lang", state.lang === "zh" ? "zh-CN" : "en");
     const cloneBody = clone.querySelector("body");
     if (cloneBody) cloneBody.classList.remove("drawer-open");
@@ -5229,6 +5644,7 @@ def compile_flow_html(
     *,
     title: str | None = None,
     lang: str = "zh",
+    embedded: bool = False,
     catalog: list[dict[str, Any]] | dict[str, Any] | None = None,
     runtime_catalog: dict[str, Any] | None = None,
     recipes_dir: Path | None = None,
@@ -5315,8 +5731,9 @@ def compile_flow_html(
     tab_edit_lbl = "编辑" if is_zh else "Edit"
     tab_sim_lbl = "模拟" if is_zh else "Simulate"
 
+    embedded_attr = ' data-embedded="true"' if embedded else ""
     return f"""<!DOCTYPE html>
-<html lang="{html_lang_attr}" data-default-lang="{norm_lang}">
+<html lang="{html_lang_attr}" data-default-lang="{norm_lang}"{embedded_attr}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -5334,6 +5751,11 @@ def compile_flow_html(
   <div id="pill-title" class="floating-pill pill-title">
     <span class="title-dot" aria-hidden="true"></span>
     <span id="flow-name">{name_escaped}</span>
+    <span class="pill-sep" aria-hidden="true"></span>
+    <button id="btn-lang" class="pill-btn lang-btn" type="button"
+      data-lang="{norm_lang}" title="Switch Chinese / English">
+      <span id="lang-label">{lang_lbl}</span>
+    </button>
   </div>
 
   <div id="pill-actions" class="floating-pill pill-actions">
@@ -5353,11 +5775,6 @@ def compile_flow_html(
     <button id="btn-prov-mode" class="pill-btn active" type="button"
       data-mode="full" title="Toggle full/compact provenance">
       <span id="prov-mode-label">{prov_lbl}</span>
-    </button>
-    <span class="pill-sep" aria-hidden="true"></span>
-    <button id="btn-lang" class="pill-btn lang-btn" type="button"
-      data-lang="{norm_lang}" title="Switch Chinese / English">
-      <span id="lang-label">{lang_lbl}</span>
     </button>
     <span class="pill-sep" aria-hidden="true"></span>
     <button id="btn-theme" class="pill-btn icon-only" type="button"

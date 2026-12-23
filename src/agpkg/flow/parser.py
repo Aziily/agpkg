@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from agpkg.errors import RecipeValidationError
 from agpkg.flow.schema import (
+    DEFAULT_MAIN_ENTRY,
+    DEFAULT_MAIN_EXIT,
     FLOW_SCHEMA_VERSION,
     VALID_HARNESSES,
     VALID_HOOK_TRIGGERS,
@@ -20,6 +22,7 @@ from agpkg.flow.schema import (
     FlowDocument,
     FlowRef,
     FlowStep,
+    FlowValidationError,
     GateStep,
     HookSpec,
     HookTrigger,
@@ -34,7 +37,16 @@ from agpkg.lineage import RegistryEntry, list_registry
 from agpkg.schema import HarnessName
 
 _FRONTMATTER_ALLOWED_KEYS = frozenset(
-    {"agpkg_flow", "name", "provenance", "description", "harnesses", "execution_mode"}
+    {
+        "agpkg_flow",
+        "name",
+        "provenance",
+        "description",
+        "harnesses",
+        "execution_mode",
+        "main_entry",
+        "main_exit",
+    }
 )
 _NUMBERED_ITEM_RE = re.compile(r"^(\d+)\.\s+(.*)$")
 _BULLET_ITEM_RE = re.compile(r"^[-*]\s+(.*)$")
@@ -61,6 +73,7 @@ _PARALLEL_HEAD_RE = re.compile(
 )
 _STEP_ATTR_KEYS = frozenset(
     {
+        "after",
         "when",
         "harness",
         "model",
@@ -74,9 +87,17 @@ _STEP_ATTR_KEYS = frozenset(
     }
 )
 _PARALLEL_ATTR_KEYS = frozenset(
-    {"when", "concurrency", "max_concurrency", "fail_fast", "merge", "merge_strategy"}
+    {
+        "after",
+        "when",
+        "concurrency",
+        "max_concurrency",
+        "fail_fast",
+        "merge",
+        "merge_strategy",
+    }
 )
-_LOOP_ATTR_KEYS = frozenset({"max", "max_iters", "until", "when"})
+_LOOP_ATTR_KEYS = frozenset({"after", "max", "max_iters", "until", "when"})
 _HOOK_ATTR_KEYS = frozenset({"on", "when"})
 _KV_KEY_START_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*(?::|=(?!=))")
 
@@ -448,6 +469,7 @@ def _extract_step_attrs(text: str) -> tuple[str, dict[str, Any]]:
     cleaned = text.strip()
     attrs: dict[str, Any] = {}
     step_canonical_map = {
+        "after": "after",
         "when": "when",
         "harness": "harness",
         "model": "model",
@@ -514,7 +536,9 @@ def _extract_step_attrs(text: str) -> tuple[str, dict[str, Any]]:
                 raise RecipeValidationError(
                     f"Duplicate step attribute {key!r} in {text!r}"
                 )
-            if key == "when":
+            if key == "after":
+                attrs["after"] = _parse_attr_list(val)
+            elif key == "when":
                 attrs["when"] = parse_condition(val)
             elif key == "harness":
                 attrs["harness"] = val
@@ -604,8 +628,10 @@ def _parse_refs_chain(
     return refs
 
 
-def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, ConditionSpec | None]:
-    """Parse loop header into (max_iters, until_cond, optional_when_cond)."""
+def _parse_loop_header(
+    text: str, line_no: int
+) -> tuple[int, ConditionSpec, ConditionSpec | None, list[str]]:
+    """Parse loop header into (max_iters, until_cond, optional_when_cond, after_deps)."""
     cleaned = text.strip()
     if cleaned.endswith(":"):
         cleaned = cleaned[:-1].strip()
@@ -632,6 +658,7 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
     max_iters: int | None = None
     until_cond: ConditionSpec | None = None
     inner_when: ConditionSpec | None = None
+    after_deps: list[str] = []
     seen_keys: set[str] = set()
 
     for idx, seg in enumerate(segments):
@@ -659,10 +686,15 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
                 raise RecipeValidationError(f"Duplicate loop 'when' at line {line_no}")
             seen_keys.add("when")
             inner_when = parse_condition(val)
+        elif key == "after":
+            if "after" in seen_keys:
+                raise RecipeValidationError(f"Duplicate loop 'after' at line {line_no}")
+            seen_keys.add("after")
+            after_deps = _parse_attr_list(val)
         else:
             raise RecipeValidationError(
                 f"Unknown loop parameter {key!r} at line {line_no} "
-                "(allowed: max, max_iters, until, when)"
+                "(allowed: after, max, max_iters, until, when)"
             )
 
     if max_iters is None:
@@ -672,7 +704,7 @@ def _parse_loop_header(text: str, line_no: int) -> tuple[int, ConditionSpec, Con
     if inner_when is not None and outer_when is not None:
         raise RecipeValidationError(f"Duplicate 'when' clause on loop at line {line_no}")
 
-    return max_iters, until_cond, inner_when or outer_when
+    return max_iters, until_cond, inner_when or outer_when, after_deps
 
 
 def _is_loop_header(text: str) -> bool:
@@ -697,8 +729,8 @@ def _parse_bool_flag(raw: str, key: str, line_no: int) -> bool:
 
 def _parse_parallel_header(
     text: str, line_no: int
-) -> tuple[int, bool, str, ConditionSpec | None]:
-    """Parse `[tool] parallel` header into (max_concurrency, fail_fast, merge_strategy, when)."""
+) -> tuple[int, bool, str, ConditionSpec | None, list[str]]:
+    """Parse `[tool] parallel` header into (concurrency, fail_fast, merge, when, after)."""
     cleaned = text.strip()
     if cleaned.endswith(":"):
         cleaned = cleaned[:-1].strip()
@@ -714,6 +746,7 @@ def _parse_parallel_header(
     fail_fast = False
     merge_strategy = "disjoint-patch"
     inner_when: ConditionSpec | None = None
+    after_deps: list[str] = []
     seen_keys: set[str] = set()
 
     span = _first_paren_span(cleaned)
@@ -771,17 +804,24 @@ def _parse_parallel_header(
                     )
                 seen_keys.add("when")
                 inner_when = parse_condition(val)
+            elif key == "after":
+                if "after" in seen_keys:
+                    raise RecipeValidationError(
+                        f"Duplicate parallel 'after' parameter at line {line_no}"
+                    )
+                seen_keys.add("after")
+                after_deps = _parse_attr_list(val)
             else:
                 raise RecipeValidationError(
                     f"Unknown parallel parameter {key!r} at line {line_no} "
-                    "(allowed: concurrency, max_concurrency, fail_fast, merge, "
+                    "(allowed: after, concurrency, max_concurrency, fail_fast, merge, "
                     "merge_strategy, when)"
                 )
 
     if inner_when is not None and outer_when is not None:
         raise RecipeValidationError(f"Duplicate 'when' clause on parallel step at line {line_no}")
 
-    return max_concurrency, fail_fast, merge_strategy, inner_when or outer_when
+    return max_concurrency, fail_fast, merge_strategy, inner_when or outer_when, after_deps
 
 
 def _line_indent(line: str) -> int:
@@ -846,7 +886,7 @@ def _parse_step_block(
             content = id_match.group(2).strip()
 
         if _is_loop_header(content):
-            max_iters, until_cond, when_cond = _parse_loop_header(content, line_no)
+            max_iters, until_cond, when_cond, loop_after = _parse_loop_header(content, line_no)
             child_steps, next_i = _parse_step_block(
                 indexed_lines,
                 i + 1,
@@ -867,6 +907,7 @@ def _parse_step_block(
                         max_iters=max_iters,
                         until=until_cond,
                         steps=child_steps,
+                        after=loop_after,
                         when=when_cond,
                     )
                 )
@@ -876,7 +917,9 @@ def _parse_step_block(
             continue
 
         if _is_parallel_header(content):
-            max_conc, fail_fast, merge_strat, when_cond = _parse_parallel_header(content, line_no)
+            max_conc, fail_fast, merge_strat, when_cond, par_after = _parse_parallel_header(
+                content, line_no
+            )
             child_steps, next_i = _parse_step_block(
                 indexed_lines,
                 i + 1,
@@ -898,6 +941,7 @@ def _parse_step_block(
                         fail_fast=fail_fast,
                         merge_strategy=merge_strat,  # type: ignore[arg-type]
                         steps=child_steps,
+                        after=par_after,
                         when=when_cond,
                     )
                 )
@@ -910,6 +954,7 @@ def _parse_step_block(
 
         ref_expr, step_attrs = _extract_step_attrs(content)
         when_cond = step_attrs.get("when")
+        after_deps = step_attrs.get("after", [])
         if not ref_expr:
             raise RecipeValidationError(f"Missing step reference at line {line_no}: {stripped!r}")
         refs = _parse_refs_chain(ref_expr, resolve_recipes=resolve_recipes, registry=registry)
@@ -929,6 +974,7 @@ def _parse_step_block(
                             model_profile=step_attrs.get("model_profile"),
                             fallback_harnesses=step_attrs.get("fallback_harnesses", []),
                             write_scopes=step_attrs.get("write_scopes", []),
+                            after=after_deps,
                             when=when_cond,
                         )
                     )
@@ -942,6 +988,7 @@ def _parse_step_block(
                             model_profile=step_attrs.get("model_profile"),
                             fallback_harnesses=step_attrs.get("fallback_harnesses", []),
                             write_scopes=step_attrs.get("write_scopes", []),
+                            after=after_deps,
                             when=when_cond,
                         )
                     )
@@ -950,7 +997,9 @@ def _parse_step_block(
                         raise RecipeValidationError(
                             f"Gate step at line {line_no} cannot set harness/profile/scope attrs"
                         )
-                    steps.append(GateStep(id=step_id, ref=ref, when=when_cond))
+                    steps.append(
+                        GateStep(id=step_id, ref=ref, after=after_deps, when=when_cond)
+                    )
                 else:
                     raise RecipeValidationError(
                         f"Unsupported tool ref {ref.canonical!r} as standalone step at line "
@@ -961,7 +1010,7 @@ def _parse_step_block(
                     raise RecipeValidationError(
                         f"Chain step at line {line_no} does not support harness/profile/scope attrs"
                     )
-                steps.append(ChainStep(id=step_id, refs=refs, when=when_cond))
+                steps.append(ChainStep(id=step_id, refs=refs, after=after_deps, when=when_cond))
         except ValidationError as exc:
             raise RecipeValidationError(f"Invalid step at line {line_no}: {exc}") from exc
 
@@ -1158,20 +1207,25 @@ def parse_flow_md(
     harnesses_raw = frontmatter.get("harnesses", list(VALID_HARNESSES))
     harnesses: list[HarnessName] = harnesses_raw  # validated by Pydantic
     execution_mode = frontmatter.get("execution_mode", "auto")
+    doc_kwargs: dict[str, Any] = {
+        "agpkg_flow": agpkg_flow,
+        "name": name,
+        "description": description,
+        "provenance": provenance,
+        "harnesses": harnesses,
+        "execution_mode": execution_mode,
+        "steps": steps,
+        "hooks": hooks,
+    }
+    if "main_entry" in frontmatter:
+        doc_kwargs["main_entry"] = frontmatter["main_entry"]
+    if "main_exit" in frontmatter:
+        doc_kwargs["main_exit"] = frontmatter["main_exit"]
 
     try:
-        return FlowDocument(
-            agpkg_flow=agpkg_flow,
-            name=name,
-            description=description,
-            provenance=provenance,
-            harnesses=harnesses,
-            execution_mode=execution_mode,
-            steps=steps,
-            hooks=hooks,
-        )
+        return FlowDocument(**doc_kwargs)
     except ValidationError as exc:
-        raise RecipeValidationError(f"FlowDocument validation failed:\n{exc}") from exc
+        raise FlowValidationError(f"FlowDocument validation failed:\n{exc}") from exc
 
 
 def load_flow_md(
@@ -1232,6 +1286,8 @@ def _format_step_lines(
                 f"max={step.max_iters}",
                 f"until: {_format_code_span(step.until.raw)}",
             ]
+            if step.after:
+                params.append(f"after: [{', '.join(step.after)}]")
             if step.when is not None:
                 params.append(f"when: {_format_code_span(step.when.raw)}")
             out.append(f"{pad}{marker} {id_tag}`[tool] loop` ({', '.join(params)}):")
@@ -1254,6 +1310,8 @@ def _format_step_lines(
             ]
             if step.fail_fast:
                 params.append("fail_fast=true")
+            if step.after:
+                params.append(f"after: [{', '.join(step.after)}]")
             if step.when is not None:
                 params.append(f"when: {_format_code_span(step.when.raw)}")
             out.append(f"{pad}{marker} {id_tag}`[tool] parallel` ({', '.join(params)}):")
@@ -1282,6 +1340,8 @@ def _format_step_lines(
             )
 
         attrs: list[str] = []
+        if step.after:
+            attrs.append(f"after: [{', '.join(step.after)}]")
         if isinstance(step, (AgentStep, WorkflowStep)):
             if step.harness:
                 attrs.append(f"harness: {step.harness}")
@@ -1322,6 +1382,10 @@ def format_flow_md(
     ]
     if doc.execution_mode != "auto":
         lines.append(f"execution_mode: {doc.execution_mode}")
+    if doc.main_entry != DEFAULT_MAIN_ENTRY:
+        lines.append(f"main_entry: {json.dumps(doc.main_entry, ensure_ascii=False)}")
+    if doc.main_exit != DEFAULT_MAIN_EXIT:
+        lines.append(f"main_exit: {json.dumps(doc.main_exit, ensure_ascii=False)}")
     lines.extend([
         "---",
         "",

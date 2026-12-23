@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from agpkg.errors import AgpkgError, RecipeValidationError
+from agpkg.flow.parser import parse_flow_md
 from agpkg.harnesses import (
     CustomHarnessSpec,
     _assert_no_symlink_components,
@@ -29,8 +30,9 @@ from agpkg.harnesses import (
     _read_harnesses_store_unlocked,
     _save_harnesses_store,
     format_sanitized_validation_error,
+    has_likely_raw_secret,
 )
-from agpkg.paths import ensure_agpkg_layout, sanitize_json_value
+from agpkg.paths import atomic_write_private_text, ensure_agpkg_layout, sanitize_json_value
 from agpkg.profiles import (
     BUILTIN_PROFILES,
     ModelProfileSpec,
@@ -41,8 +43,9 @@ from agpkg.profiles import (
 from agpkg.redaction import redact_secrets
 from agpkg.schema import NAME_RE
 
-VALID_IMPORT_SECTIONS: tuple[str, ...] = ("profiles", "harnesses", "envs")
+VALID_IMPORT_SECTIONS: tuple[str, ...] = ("profiles", "harnesses", "envs", "flows")
 _WRAPPER_TEXT_MAX_BYTES = 2 * 1024 * 1024
+_FLOW_SUFFIX = ".flow.md"
 
 
 def _normalize_include_sections(include: Iterable[str]) -> tuple[str, ...]:
@@ -232,6 +235,23 @@ def _discover_isolated_binary_names(home_dir: Path) -> list[str]:
     return found
 
 
+def _list_valid_flow_filenames(home_dir: Path) -> list[str]:
+    flows_dir = home_dir / "flows"
+    _assert_not_symlink_file(flows_dir, label="flows directory")
+    if not flows_dir.is_dir():
+        return []
+    flows: list[str] = []
+    for entry in sorted(flows_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+            continue
+        if not entry.name.endswith(_FLOW_SUFFIX):
+            continue
+        stem = entry.name[: -len(_FLOW_SUFFIX)]
+        if stem and NAME_RE.match(stem):
+            flows.append(entry.name)
+    return flows
+
+
 def inspect_agpkg_home(home_dir: Path) -> dict[str, Any]:
     """Read-only inspection of an ``$AGPKG_HOME`` directory (never reads or exposes secrets)."""
     resolved = _validate_home_path(home_dir, label="AGPKG_HOME")
@@ -243,6 +263,7 @@ def inspect_agpkg_home(home_dir: Path) -> dict[str, Any]:
             "harnesses": [],
             "isolated_binaries": [],
             "profiles": [],
+            "flows": [],
             "active_profile": "default",
         }
 
@@ -277,6 +298,7 @@ def inspect_agpkg_home(home_dir: Path) -> dict[str, Any]:
             harnesses = sorted(str(k) for k in raw_h["harnesses"])
 
     isolated_binaries = _discover_isolated_binary_names(resolved)
+    flows = _list_valid_flow_filenames(resolved)
     return sanitize_json_value(
         {
             "exists": True,
@@ -285,6 +307,7 @@ def inspect_agpkg_home(home_dir: Path) -> dict[str, Any]:
             "harnesses": harnesses,
             "isolated_binaries": isolated_binaries,
             "profiles": profiles,
+            "flows": flows,
             "active_profile": active_profile,
         }
     )
@@ -645,14 +668,85 @@ def _import_envs_section(
             raise
 
 
+def _read_private_text_nofollow(path: Path, *, max_bytes: int = _WRAPPER_TEXT_MAX_BYTES) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise AgpkgError(f"Failed to open source flow {path}: {exc}") from exc
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(max_bytes + 1)
+    except OSError as exc:
+        raise AgpkgError(f"Failed to read source flow {path}: {exc}") from exc
+    if len(raw) > max_bytes:
+        raise AgpkgError(f"Source flow exceeds {max_bytes} byte limit: {path}")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AgpkgError(f"Source flow is not valid UTF-8: {path}") from exc
+
+
+def _import_flows_section(
+    src_resolved: Path,
+    tgt_resolved: Path,
+    *,
+    overwrite: bool,
+    imported: list[str],
+    skipped: list[str],
+    warnings: list[str],
+) -> None:
+    src_flows_dir = src_resolved / "flows"
+    _assert_not_symlink_file(src_flows_dir, label="source flows directory")
+    if not src_flows_dir.is_dir():
+        return
+
+    tgt_flows_dir = tgt_resolved / "flows"
+    _ensure_private_dir(tgt_flows_dir, root=tgt_resolved)
+
+    for entry in sorted(src_flows_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_symlink():
+            raise AgpkgError(f"Refusing symlinked flow file in source: {entry}")
+        if not entry.is_file():
+            continue
+        if not entry.name.endswith(_FLOW_SUFFIX):
+            warnings.append(f"Ignored non-flow file in flows/: {entry.name}")
+            continue
+        stem = entry.name[: -len(_FLOW_SUFFIX)]
+        if not stem or not NAME_RE.match(stem):
+            warnings.append(f"Ignored invalid flow filename {entry.name!r}")
+            continue
+
+        dst_file = tgt_flows_dir / entry.name
+        _assert_not_symlink_file(dst_file, label=f"target flow {entry.name}")
+        if dst_file.exists() and not overwrite:
+            skipped.append(entry.name)
+            continue
+
+        flow_text = _read_private_text_nofollow(entry)
+        if has_likely_raw_secret(flow_text):
+            raise AgpkgError(f"Refusing to import flow containing plaintext secret: {entry.name}")
+        try:
+            parse_flow_md(flow_text, resolve_recipes=False)
+        except AgpkgError as exc:
+            raise AgpkgError(
+                redact_secrets(f"Invalid flow {entry.name} in source AGPKG_HOME: {exc}")
+            ) from exc
+
+        atomic_write_private_text(dst_file, flow_text)
+        imported.append(entry.name)
+
+
 def import_agpkg_home(
     source_home: Path,
     target_home: Path,
     *,
-    include: tuple[str, ...] | list[str] = ("profiles", "harnesses", "envs"),
+    include: tuple[str, ...] | list[str] = ("profiles", "harnesses", "envs", "flows"),
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Safely import non-secret profiles, harnesses (without home/), and envs across AGPKG_HOME."""
+    """Safely import non-secret profiles, harnesses, envs, and flows across AGPKG_HOME."""
     sections = _normalize_include_sections(include)
     src_raw_exp = Path(source_home).expanduser()
     src_resolved = _validate_home_path(source_home, label="source AGPKG_HOME")
@@ -671,8 +765,18 @@ def import_agpkg_home(
     with contextlib.suppress(OSError):
         os.chmod(tgt_resolved, 0o700)
 
-    imported: dict[str, list[str]] = {"profiles": [], "harnesses": [], "envs": []}
-    skipped: dict[str, list[str]] = {"profiles": [], "harnesses": [], "envs": []}
+    imported: dict[str, list[str]] = {
+        "profiles": [],
+        "harnesses": [],
+        "envs": [],
+        "flows": [],
+    }
+    skipped: dict[str, list[str]] = {
+        "profiles": [],
+        "harnesses": [],
+        "envs": [],
+        "flows": [],
+    }
     warnings: list[str] = []
 
     if "profiles" in sections:
@@ -703,6 +807,16 @@ def import_agpkg_home(
             overwrite=overwrite,
             imported=imported["envs"],
             skipped=skipped["envs"],
+            warnings=warnings,
+        )
+
+    if "flows" in sections:
+        _import_flows_section(
+            src_resolved,
+            tgt_resolved,
+            overwrite=overwrite,
+            imported=imported["flows"],
+            skipped=skipped["flows"],
             warnings=warnings,
         )
 

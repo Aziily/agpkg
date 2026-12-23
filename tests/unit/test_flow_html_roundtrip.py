@@ -464,3 +464,108 @@ def test_html_studio_bilingual_zh_default_runtime_catalog_and_model_roundtrip(
     assert out["zhKeys"] == out["enKeys"] and len(out["zhKeys"]) >= 45
     assert out["secretRejected"] is True and out["spaceRejected"] is True
     assert out["validModel"] == "cursor/gpt-6.3-astra@1m"
+
+
+def test_html_studio_dag_endpoints_lang_placement_and_embedded_postmessage(
+    tmp_path: Path,
+) -> None:
+    dag_md = (
+        "---\n"
+        "agpkg_flow: 1\n"
+        "name: research-dag\n"
+        "provenance: flow::local::research-dag::main\n"
+        "harnesses: [claude, codex]\n"
+        'main_entry: "主代理拆解并并发扇出"\n'
+        'main_exit: "主代理审校汇聚结果"\n'
+        "---\n\n"
+        "# research-dag\n\n"
+        "## Flow\n"
+        "1. **coder**: `[agent] build::local::coder::main` (scope: [src/**])\n"
+        "2. **verifier**: `[agent] verify::local::verifier::main` (scope: [tests/**])\n"
+        "3. **join**: `[tool] gate::verify` (after: [coder, verifier])\n"
+    )
+    doc = parse_flow_md(dag_md, resolve_recipes=False)
+
+    html_emb = compile_flow_html(doc, lang="zh", embedded=True)
+    assert 'data-embedded="true"' in html_emb
+    assert "主代理拆解并并发扇出" in html_emb
+    assert "主代理审校汇聚结果" in html_emb
+    assert "起点 · 主代理" in html_emb and "终点 · 主代理" in html_emb
+    assert decompile_flow_html(html_emb) == doc
+
+    # #btn-lang must reside inside #pill-title (always clickable even when right drawer opens)
+    pill_title_m = re.search(
+        r'<div id="pill-title"[^>]*>(.*?)</div>\s*<div id="pill-actions"',
+        html_emb,
+        re.DOTALL,
+    )
+    assert pill_title_m is not None and 'id="btn-lang"' in pill_title_m.group(1)
+    pill_actions_m = re.search(
+        r'<div id="pill-actions"[^>]*>(.*?)</div>\s*<div id="pill-zoom"',
+        html_emb,
+        re.DOTALL,
+    )
+    assert pill_actions_m is not None and 'id="btn-lang"' not in pill_actions_m.group(1)
+
+    node = shutil.which("node")
+    assert node is not None
+    js_match = re.search(r"</script>\s*<script>\s*(.*?)\s*</script>", html_emb, re.DOTALL)
+    assert js_match is not None
+    js_src = js_match.group(1)
+
+    const_m = re.search(
+        r"(const SVG_NS = .*?const GATE_OPS = new Set\([^\n]+\);)", js_src, re.DOTALL
+    )
+    parser_m = re.search(
+        r"(function parseFlowRefJS\(.*?)(\n\s*function isDetClause)", js_src, re.DOTALL
+    )
+    helper_m = re.search(
+        r"(/\* Deterministic Canonical FLOW\.md Serializer.*?)(\n\s*/\* Live Condition Simulator)",
+        js_src,
+        re.DOTALL,
+    )
+    dag_m = re.search(
+        r"(function computeDagWavesJS\(steps\) \{.*?\n  \})", js_src, re.DOTALL
+    )
+    post_m = re.search(
+        r"(function postEmbeddedChange\(\) \{.*?\n  \})", js_src, re.DOTALL
+    )
+    assert const_m and parser_m and helper_m and dag_m and post_m
+
+    harness = (
+        f"{const_m.group(1)}\n{parser_m.group(1)}\n{helper_m.group(1)}\n"
+        f"{dag_m.group(1)}\n{post_m.group(1)}\n"
+        f"const doc = {_extract_ir_script_payload(html_emb)};\n"
+        "const waves = computeDagWavesJS(doc.steps).map((w) => w.map((s) => s.id));\n"
+        "let cycleCaught = false;\n"
+        "try {\n"
+        "  computeDagWavesJS([\n"
+        "    { id: 'a', after: ['b'] },\n"
+        "    { id: 'b', after: ['a'] }\n"
+        "  ]);\n"
+        "} catch (e) { cycleCaught = /Cycle/i.test(e.message); }\n"
+        "const posted = [];\n"
+        "const state = { doc, embedded: true };\n"
+        "const window = {\n"
+        "  parent: { postMessage(msg, target) { posted.push({ msg, target }); } }\n"
+        "};\n"
+        "postEmbeddedChange();\n"
+        "console.log(JSON.stringify({\n"
+        "  md: formatFlowMd(doc, false, false),\n"
+        "  waves,\n"
+        "  cycleCaught,\n"
+        "  posted,\n"
+        "}));\n"
+    )
+    js_file = tmp_path / "dag_embedded_check.js"
+    js_file.write_text(harness, encoding="utf-8")
+    res = json.loads(subprocess.check_output([node, str(js_file)], text=True))
+    assert res["waves"] == [["coder", "verifier"], ["join"]]
+    assert res["cycleCaught"] is True
+    assert res["md"] == format_flow_md(doc, canonical_refs=False)
+    assert len(res["posted"]) == 1
+    assert res["posted"][0]["target"] == "*"
+    msg = res["posted"][0]["msg"]
+    assert msg["type"] == "agpkg-flow-studio:change"
+    assert msg["flowName"] == "research-dag"
+    assert parse_flow_md(msg["markdown"], resolve_recipes=False) == doc

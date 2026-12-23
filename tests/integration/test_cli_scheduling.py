@@ -1116,12 +1116,47 @@ def test_cli_harness_install_and_home_info_import(
     assert harnesses_map["claude"]["isolated_binary"] is True
     assert harnesses_map["claude-local"]["isolated_binary"] is True
 
-    # Seed non-secret env + auth file in source harness `home/` (must NOT be copied).
+    # Seed non-secret env, global flow, and auth file in source harness `home/` (never copied).
     (src_home / "envs" / "demo-env").mkdir(parents=True, exist_ok=True)
     (src_home / "envs" / "demo-env" / "marker.txt").write_text("env-ok\n", encoding="utf-8")
+    (src_home / "flows").mkdir(parents=True, exist_ok=True)
+    shared_flow = src_home / "flows" / "shared-dag.flow.md"
+    shared_flow.write_text(
+        "---\nname: shared-dag\n---\n\n# Shared DAG\n\n## Flow\n\n"
+        "1. `[agent] build::local::coder::main` (scope: [src/**])\n",
+        encoding="utf-8",
+    )
     (src_home / "harnesses" / "claude" / "home" / "oauth.json").write_text(
         '{"token":"secret-do-not-copy"}\n', encoding="utf-8"
     )
+
+    # Verify `flow render --embedded --stdout` and `--output` + `--stdout` conflict guard.
+    bad_render = CLI_RUNNER.invoke(
+        app,
+        ["flow", "render", str(shared_flow), "-o", str(tmp_path / "x.html"), "--stdout"],
+    )
+    assert bad_render.exit_code != 0
+    stdout_render = CLI_RUNNER.invoke(
+        app,
+        ["flow", "render", str(shared_flow), "--lang", "zh", "--embedded", "--stdout"],
+    )
+    assert stdout_render.exit_code == 0, stdout_render.output
+    assert "<html" in stdout_render.output.lower()
+
+    captured_compile_kwargs: dict[str, object] = {}
+
+    def _fake_compile(*args: object, **kwargs: object) -> str:
+        captured_compile_kwargs.update(kwargs)
+        return "<html>embedded-stub</html>"
+
+    monkeypatch.setattr("agpkg.cli.compile_flow_html", _fake_compile)
+    stub_render = CLI_RUNNER.invoke(
+        app,
+        ["flow", "render", str(shared_flow), "--lang", "zh", "--embedded", "--stdout"],
+    )
+    assert stub_render.exit_code == 0, stub_render.output
+    assert captured_compile_kwargs.get("embedded") is True
+    assert stub_render.output == "<html>embedded-stub</html>"
 
     info_res = CLI_RUNNER.invoke(app, ["home", "info", "--json"])
     assert info_res.exit_code == 0, info_res.output
@@ -1129,8 +1164,10 @@ def test_cli_harness_install_and_home_info_import(
     assert info_data["ok"] is True
     assert "claude" in info_data["isolated_binaries"]
     assert "demo-env" in info_data["envs"]
+    assert "shared-dag.flow.md" in info_data["flows"]
 
     # Switch AGPKG_HOME to target (with space in directory name, like Application Support).
+    # Default `--include` must import profiles, harnesses, envs, AND flows.
     monkeypatch.setenv("AGPKG_HOME", str(tgt_home))
     imp_res = CLI_RUNNER.invoke(
         app,
@@ -1139,8 +1176,6 @@ def test_cli_harness_install_and_home_info_import(
             "import",
             "--from",
             str(src_home),
-            "--include",
-            "profiles,harnesses,envs",
             "--json",
         ],
     )
@@ -1148,6 +1183,8 @@ def test_cli_harness_install_and_home_info_import(
     imp_data = json.loads(imp_res.output)
     assert imp_data["ok"] is True
     assert "demo-env" in imp_data["imported"]["envs"]
+    assert "shared-dag.flow.md" in imp_data["imported"]["flows"]
+    assert (tgt_home / "flows" / "shared-dag.flow.md").is_file()
     assert not (tgt_home / "harnesses" / "claude" / "home" / "oauth.json").exists()
 
     # Delete source standalone home and verify imported target wrapper still executes cleanly!

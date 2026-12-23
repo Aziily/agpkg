@@ -43,6 +43,9 @@ ALL_HARNESSES: tuple[HarnessName, ...] = ("claude", "agy", "codex", "dsh", "open
 VALID_SANDBOX_MODES: frozenset[str] = frozenset({"native", "none"})
 
 
+_LAZY_CALLABLE_IDS: set[int] = set()
+
+
 def _lazy_callable(module_name: str, attr_name: str) -> Any:
     """Defer heavy module imports until a CLI command actually invokes them.
 
@@ -56,6 +59,7 @@ def _lazy_callable(module_name: str, attr_name: str) -> Any:
         return fn(*args, **kwargs)
 
     _wrapper.__name__ = attr_name
+    _LAZY_CALLABLE_IDS.add(id(_wrapper))
     return _wrapper
 
 
@@ -2872,9 +2876,21 @@ def flow_render_cmd(
             help="Optional non-secret JSON catalog {harnesses, models, profiles}.",
         ),
     ] = None,
+    embedded: bool = typer.Option(
+        False,
+        "--embedded",
+        help="Render embedded iframe studio mode (posts agpkg-flow-studio:change on edits).",
+    ),
+    to_stdout: bool = typer.Option(
+        False,
+        "--stdout",
+        help="Write rendered HTML directly to stdout (mutually exclusive with -o/--output).",
+    ),
 ) -> None:
     """Render a FLOW.md document to an interactive, self-contained offline HTML Studio."""
     try:
+        if to_stdout and output is not None:
+            raise RecipeValidationError("Pass either -o/--output or --stdout, not both.")
         lang_norm = _normalize_flow_lang(lang)
         runtime_catalog = _load_catalog_json(catalog_json)
         registry = list_registry(recipes_dir=recipes_dir)
@@ -2886,14 +2902,18 @@ def flow_render_cmd(
         )
         compile_fn = (
             importlib.import_module("agpkg.flow.html_compiler").compile_flow_html
-            if compile_flow_html.__name__ == "_wrapper"
+            if id(compile_flow_html) in _LAZY_CALLABLE_IDS
             else compile_flow_html
         )
         html_text = _call_with_supported_kwargs(
             compile_fn,
             doc,
             required_kwargs={"title": title, "recipes_dir": recipes_dir, "registry": registry},
-            optional_kwargs={"lang": lang_norm, "runtime_catalog": runtime_catalog},
+            optional_kwargs={
+                "lang": lang_norm,
+                "runtime_catalog": runtime_catalog,
+                "embedded": embedded,
+            },
         )
         if output is not None:
             if output.is_symlink():
@@ -3055,7 +3075,7 @@ def flow_sync_cmd(
         ws_root = get_flow_workspace_dir(resolved_target)
         sync_fn = (
             importlib.import_module("agpkg.flow.workspace").sync_flow_workspace
-            if sync_flow_workspace.__name__ == "_wrapper"
+            if id(sync_flow_workspace) in _LAZY_CALLABLE_IDS
             else sync_flow_workspace
         )
         result = _call_with_supported_kwargs(
@@ -3156,7 +3176,7 @@ def flow_run_cmd(
         clean_model = validate_model_identifier(model, field_name="--model")
         exec_fn = (
             importlib.import_module("agpkg.flow.runtime").execute_flow
-            if execute_flow.__name__ == "_wrapper"
+            if id(execute_flow) in _LAZY_CALLABLE_IDS
             else execute_flow
         )
         result = _call_with_supported_kwargs(
@@ -3572,6 +3592,7 @@ def home_info_cmd(
             f"harnesses={len(payload.get('harnesses') or [])} "
             f"isolated_binaries={len(payload.get('isolated_binaries') or [])} "
             f"profiles={len(payload.get('profiles') or [])} "
+            f"flows={len(payload.get('flows') or [])} "
             f"active_profile={payload.get('active_profile')}"
         )
 
@@ -3590,7 +3611,10 @@ def home_import_cmd(
         list[str] | None,
         typer.Option(
             "--include",
-            help="Sections to import: comma-separated or repeatable (profiles,harnesses,envs).",
+            help=(
+                "Sections to import: comma-separated or repeatable "
+                "(profiles,harnesses,envs,flows)."
+            ),
         ),
     ] = None,
     overwrite: bool = typer.Option(
@@ -3600,9 +3624,9 @@ def home_import_cmd(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output."),
 ) -> None:
-    """Safely import profiles, isolated harnesses, and envs from another $AGPKG_HOME."""
+    """Safely import profiles, isolated harnesses, envs, and flows from another $AGPKG_HOME."""
     try:
-        raw_items = include if include else ["profiles,harnesses,envs"]
+        raw_items = include if include else ["profiles,harnesses,envs,flows"]
         sections: list[str] = []
         for entry in raw_items:
             for part in str(entry).split(","):
@@ -3611,7 +3635,8 @@ def home_import_cmd(
                     sections.append(cleaned)
         if not sections:
             raise RecipeValidationError(
-                "At least one import section must be specified (profiles, harnesses, envs)."
+                "At least one import section must be specified "
+                "(profiles, harnesses, envs, flows)."
             )
         payload = import_agpkg_home(
             from_dir.expanduser(),
@@ -3631,7 +3656,8 @@ def home_import_cmd(
             f"[IMPORTED] source={payload.get('source')} -> target={payload.get('target')} "
             f"profiles={len(imp.get('profiles') or [])} "
             f"harnesses={len(imp.get('harnesses') or [])} "
-            f"envs={len(imp.get('envs') or [])}"
+            f"envs={len(imp.get('envs') or [])} "
+            f"flows={len(imp.get('flows') or [])}"
         )
 
 
