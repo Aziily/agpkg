@@ -1045,3 +1045,62 @@ def test_dag_after_parallel_waves_cycles_scopes_and_runtime_merge(tmp_path: Path
     )
     assert res_bad["ok"] is False
     assert "write_scopes" in (res_bad.get("halt_reason") or "")
+
+
+def test_builtin_nanolize_rba_and_optimize_flows_dag_and_entry_exit(tmp_path: Path) -> None:
+    from agpkg.flow.parser import format_flow_md, load_flow_md
+    from agpkg.flow.runtime import plan_flow_run
+    from agpkg.flow.schema import DEFAULT_MAIN_ENTRY, DEFAULT_MAIN_EXIT, compute_dag_waves
+
+    repo_root = Path(__file__).resolve().parents[2]
+    fake_target = _init_parallel_repo(tmp_path, "repo-builtin-check")
+    agpkg_home = tmp_path / "home-builtin-check"
+
+    # 1. nanolize-simplify
+    nano = load_flow_md(repo_root / "flows" / "nanolize-simplify.flow.md")
+    assert nano.name == "nanolize-simplify"
+    assert nano.harnesses == ["dsh", "claude", "codex", "agy"]
+    assert nano.main_entry != DEFAULT_MAIN_ENTRY and nano.main_exit != DEFAULT_MAIN_EXIT
+    assert [[s.id for s in w] for w in compute_dag_waves(nano.steps)] == [
+        ["freeze_tests"],
+        ["nanolize_run"],
+        ["verify_audit"],
+        ["final_gate"],
+    ]
+    assert nano.steps[1].ref.canonical == "[workflow] optimize::nvlabs::nanolize::main"
+    assert nano.steps[2].ref.canonical == "[agent] verify::local::verifier::main"
+    assert parse_flow_md(format_flow_md(nano, canonical_refs=True)) == nano
+    nano_plan = plan_flow_run(nano, target_root=fake_target, agpkg_home=agpkg_home)
+    assert nano_plan["waves"] == [
+        ["freeze_tests"],
+        ["nanolize_run"],
+        ["verify_audit"],
+        ["final_gate"],
+    ]
+    assert nano_plan["main_entry"] == nano.main_entry
+    assert nano_plan["main_exit"] == nano.main_exit
+
+    # 2. rba-accelerate
+    rba = load_flow_md(repo_root / "flows" / "rba-accelerate.flow.md")
+    assert rba.name == "rba-accelerate"
+    assert rba.harnesses == ["dsh", "claude", "codex", "agy"]
+    assert rba.main_entry != DEFAULT_MAIN_ENTRY and rba.main_exit != DEFAULT_MAIN_EXIT
+    assert rba.steps[0].ref.gate_args == ["bench/**", "numerics/**", "tests/**"]
+    assert [[s.id for s in w] for w in compute_dag_waves(rba.steps)] == [
+        ["freeze_bench"],
+        ["rba_opt"],
+        ["verify_audit"],
+        ["final_gate"],
+    ]
+    assert rba.steps[1].ref.canonical == "[workflow] optimize::dagroup-pku::researchboost::main"
+    assert parse_flow_md(format_flow_md(rba, canonical_refs=True)) == rba
+    rba_plan = plan_flow_run(rba, target_root=fake_target, agpkg_home=agpkg_home)
+    assert rba_plan["waves"] == [["freeze_bench"], ["rba_opt"], ["verify_audit"], ["final_gate"]]
+    assert rba_plan["main_entry"] == rba.main_entry
+    assert rba_plan["main_exit"] == rba.main_exit
+
+    # 3. optimize-and-simplify has customized main_entry / main_exit while preserving loop & hook
+    opt = load_flow_md(repo_root / "flows" / "optimize-and-simplify.flow.md")
+    assert opt.main_entry != DEFAULT_MAIN_ENTRY and opt.main_exit != DEFAULT_MAIN_EXIT
+    assert len(opt.steps) == 2 and len(opt.hooks) == 1
+    assert parse_flow_md(format_flow_md(opt, canonical_refs=True)) == opt

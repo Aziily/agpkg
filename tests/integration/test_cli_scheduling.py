@@ -1064,6 +1064,8 @@ def test_cli_harness_install_and_home_info_import(
 
     (toolchain / "node").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     (toolchain / "node").chmod(0o755)
+    (toolchain / "agy").write_text("#!/bin/sh\necho 1.6.3\n", encoding="utf-8")
+    (toolchain / "agy").chmod(0o755)
     mock_npm = toolchain / "npm"
     mock_npm.write_text(
         f"#!{sys.executable}\n"
@@ -1087,6 +1089,7 @@ def test_cli_harness_install_and_home_info_import(
     )
     mock_npm.chmod(0o755)
 
+    monkeypatch.setenv("HOME", str(tmp_path / "clean-home"))
     monkeypatch.setenv("PATH", f"{toolchain}{os.pathsep}/usr/bin:/bin")
     monkeypatch.setenv("AGPKG_HOME", str(src_home))
 
@@ -1108,7 +1111,7 @@ def test_cli_harness_install_and_home_info_import(
     batch_data = json.loads(batch.output)
     assert batch_data["ok"] is True
     assert batch_data["already_installed"] == ["claude"]
-    assert batch_data["installed"] == ["dsh", "codex", "opencode"]
+    assert batch_data["installed"] == ["dsh", "codex", "opencode", "agy"]
 
     listed = CLI_RUNNER.invoke(app, ["harness", "list", "--json"])
     assert listed.exit_code == 0, listed.output

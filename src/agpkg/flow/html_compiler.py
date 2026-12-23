@@ -1213,6 +1213,19 @@ body.drawer-open .pill-actions {
   .pill-zoom { bottom: 10px; left: 10px; }
   .edit-drawer { top: 10px; right: 10px; bottom: 10px; width: calc(100vw - 20px); }
 }
+
+/* Embedded host mode (iframe inside DeepStudio): hide chrome duplicated by outer frame */
+html[data-embedded="true"] .pill-title {
+  padding: 3px;
+}
+html[data-embedded="true"] #pill-title .title-dot,
+html[data-embedded="true"] #flow-name,
+html[data-embedded="true"] #pill-title .pill-sep,
+html[data-embedded="true"] #btn-prov-mode,
+html[data-embedded="true"] #btn-theme,
+html[data-embedded="true"] #btn-exec-mode ~ .pill-sep {
+  display: none;
+}
 """
 
 
@@ -5507,15 +5520,32 @@ _JS_TEMPLATE = r"""
     }
   }
 
-  document.getElementById("btn-theme").addEventListener("click", function () {
-    state.theme = state.theme === "light" ? "dark" : "light";
+  function applyTheme(nextTheme) {
+    if (nextTheme !== "dark" && nextTheme !== "light") return false;
+    state.theme = nextTheme;
     if (state.theme === "dark") {
       document.documentElement.setAttribute("data-theme", "dark");
     } else {
       document.documentElement.removeAttribute("data-theme");
     }
     updateThemeIcon();
+    return true;
+  }
+
+  document.getElementById("btn-theme").addEventListener("click", function () {
+    applyTheme(state.theme === "light" ? "dark" : "light");
     renderTopology();
+  });
+
+  window.addEventListener("message", function (ev) {
+    if (!ev || !window.parent || ev.source !== window.parent) return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "agpkg-flow-studio:theme") {
+      if (applyTheme(msg.theme)) {
+        renderTopology();
+      }
+    }
   });
 
   document.getElementById("btn-zoom-in").addEventListener("click", function () {

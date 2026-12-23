@@ -333,3 +333,74 @@ def test_home_sync_rejects_symlinks_home_self_import_and_raw_secrets(tmp_path: P
     )
     with pytest.raises(AgpkgError, match="secret"):
         import_agpkg_home(bad_flow_src, tgt_clean, include=("flows",))
+
+
+def test_import_agpkg_home_migrates_isolated_agy_without_home_secrets(tmp_path: Path) -> None:
+    src_home = tmp_path / "src-agy"
+    tgt_home = tmp_path / "DeepStudio Home" / "agpkg"
+
+    agy_dir = src_home / "harnesses" / "agy"
+    for sub in ("pkg", "bin", "home/.xdg/config"):
+        (agy_dir / sub).mkdir(parents=True, mode=0o700)
+        os.chmod(agy_dir / sub, 0o700)
+
+    pkg_agy = agy_dir / "pkg" / "agy"
+    pkg_agy.write_text(
+        "#!/bin/sh\n"
+        'if [ "${1:-}" = "--version" ]; then echo "1.6.3:$AGY_ISOLATED_HOME"; fi\n',
+        encoding="utf-8",
+    )
+    os.chmod(pkg_agy, 0o700)
+
+    bin_agy = agy_dir / "bin" / "agy"
+    bin_agy.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f'export AGY_ISOLATED_HOME="{src_home}/harnesses/agy/home"\n'
+        f'export XDG_CONFIG_HOME="{src_home}/harnesses/agy/home/.xdg/config"\n'
+        f'exec "{src_home}/harnesses/agy/pkg/agy" "$@"\n',
+        encoding="utf-8",
+    )
+    os.chmod(bin_agy, 0o700)
+
+    # Secrets inside source agy home/ must NOT be copied to target.
+    (agy_dir / "home" / ".xdg" / "config" / "oauth.json").write_text(
+        '{"token":"sk-agy-secret-token"}\n', encoding="utf-8"
+    )
+
+    register_custom_harness(
+        CustomHarnessSpec(
+            name="agy-local",
+            isolation_mode="persistent-local",
+            base_harness="agy",
+            binary=str(bin_agy),
+            argv_template=["-p", "{prompt}", "--model", "{model}", "--output-format", "json"],
+            readonly_args=["--mode", "plan", "--sandbox"],
+            write_args=["--mode", "accept-edits", "--sandbox"],
+            auth_env_vars=["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            output_format="json",
+            result_json_path="response",
+        ),
+        agpkg_home=src_home,
+    )
+
+    info = inspect_agpkg_home(src_home)
+    assert "agy" in info["isolated_binaries"]
+    assert "agy-local" in info["harnesses"]
+
+    res = import_agpkg_home(src_home, tgt_home, include=("harnesses",))
+    assert res["ok"] is True
+    assert res["imported"]["harnesses"] == ["agy-local"]
+    assert not (tgt_home / "harnesses" / "agy" / "home" / ".xdg" / "config" / "oauth.json").exists()
+
+    tgt_bin = tgt_home / "harnesses" / "agy" / "bin" / "agy"
+    tgt_pkg = tgt_home / "harnesses" / "agy" / "pkg" / "agy"
+    assert tgt_pkg.is_file() and stat.S_IMODE(tgt_pkg.stat().st_mode) == 0o700
+    assert tgt_bin.is_file() and stat.S_IMODE(tgt_bin.stat().st_mode) == 0o700
+    assert str(src_home) not in tgt_bin.read_text(encoding="utf-8")
+
+    # Delete source standalone home and verify migrated target agy wrapper runs cleanly.
+    shutil.rmtree(src_home)
+    proc = subprocess.run([str(tgt_bin), "--version"], capture_output=True, text=True, check=True)
+    expected_tgt_home = str(tgt_home.resolve() / "harnesses" / "agy" / "home")
+    assert proc.stdout.strip() == f"1.6.3:{expected_tgt_home}"

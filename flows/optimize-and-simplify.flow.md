@@ -3,6 +3,8 @@ agpkg_flow: 1
 name: optimize-and-simplify
 provenance: flow::local::optimize-and-simplify::main
 harnesses: [claude, agy, codex, dsh]
+main_entry: "主代理锁定测试基线并统筹 ResearchBoost 优化与 Nanolize 精简迭代循环"
+main_exit: "主代理验收目标指标、钩子审查与确定性门禁后最终交付"
 ---
 
 # optimize-and-simplify

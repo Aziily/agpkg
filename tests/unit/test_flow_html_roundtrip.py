@@ -24,7 +24,7 @@ from agpkg.flow.html_compiler import (
     decompile_flow_html,
     render_flow_html,
 )
-from agpkg.flow.parser import format_flow_md, parse_flow_md
+from agpkg.flow.parser import format_flow_md, load_flow_md, parse_flow_md
 from agpkg.flow.schema import (
     AgentStep,
     ChainStep,
@@ -303,7 +303,14 @@ def test_embedded_js_syntax_and_python_serializer_parity(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
-    "rel", ["flows/dev-ship-loop.flow.md", "flows/optimize-and-simplify.flow.md"]
+    "rel",
+    [
+        "flows/dev-ship-loop.flow.md",
+        "flows/optimize-and-simplify.flow.md",
+        "flows/research-parallel.flow.md",
+        "flows/nanolize-simplify.flow.md",
+        "flows/rba-accelerate.flow.md",
+    ],
 )
 def test_cli_byte_for_byte_roundtrip_builtin_flows(
     rel: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -569,3 +576,107 @@ def test_html_studio_dag_endpoints_lang_placement_and_embedded_postmessage(
     assert msg["type"] == "agpkg-flow-studio:change"
     assert msg["flowName"] == "research-dag"
     assert parse_flow_md(msg["markdown"], resolve_recipes=False) == doc
+
+
+def test_embedded_webui_chrome_minimization_and_theme_sync(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    for name in ("nanolize-simplify", "rba-accelerate", "optimize-and-simplify"):
+        doc = load_flow_md(repo_root / "flows" / f"{name}.flow.md")
+        html_emb = compile_flow_html(doc, lang="zh", embedded=True)
+        html_standalone = compile_flow_html(doc, lang="zh", embedded=False)
+
+        html_tag_emb = re.match(r"<!DOCTYPE html>\s*<html([^>]*)>", html_emb)
+        html_tag_standalone = re.match(r"<!DOCTYPE html>\s*<html([^>]*)>", html_standalone)
+        assert html_tag_emb is not None and 'data-embedded="true"' in html_tag_emb.group(1)
+        assert (
+            html_tag_standalone is not None
+            and 'data-embedded="true"' not in html_tag_standalone.group(1)
+        )
+        assert decompile_flow_html(html_emb) == doc
+
+        # Embedded CSS hides redundant outer chrome while retaining lang/edit/mode/zoom controls
+        css_m = re.search(r"<style>(.*?)</style>", html_emb, re.DOTALL)
+        assert css_m is not None
+        css_text = css_m.group(1)
+        for sel in (
+            'html[data-embedded="true"] #pill-title .title-dot',
+            'html[data-embedded="true"] #flow-name',
+            'html[data-embedded="true"] #pill-title .pill-sep',
+            'html[data-embedded="true"] #btn-prov-mode',
+            'html[data-embedded="true"] #btn-theme',
+            'html[data-embedded="true"] #btn-exec-mode ~ .pill-sep',
+        ):
+            assert sel in css_text
+        for ctrl_id in ('id="btn-lang"', 'id="btn-edit"', 'id="btn-exec-mode"', 'id="pill-zoom"'):
+            assert ctrl_id in html_emb
+
+    node = shutil.which("node")
+    assert node is not None
+    doc_nano = load_flow_md(repo_root / "flows" / "nanolize-simplify.flow.md")
+    html_nano = compile_flow_html(doc_nano, lang="zh", embedded=True)
+    js_src = re.search(r"</script>\s*<script>\s*(.*?)\s*</script>", html_nano, re.DOTALL)
+    assert js_src is not None
+    js_body = js_src.group(1)
+
+    apply_m = re.search(r"(function applyTheme\(nextTheme\) \{.*?\n  \})", js_body, re.DOTALL)
+    msg_m = re.search(
+        r'(window\.addEventListener\("message", function \(ev\) \{.*?\n  \}\);)',
+        js_body,
+        re.DOTALL,
+    )
+    assert apply_m and msg_m
+
+    harness = (
+        "const attrs = new Map();\n"
+        "const state = { theme: 'light' };\n"
+        "let iconUpdates = 0;\n"
+        "let topoRenders = 0;\n"
+        "function updateThemeIcon() { iconUpdates += 1; }\n"
+        "function renderTopology() { topoRenders += 1; }\n"
+        "const document = {\n"
+        "  documentElement: {\n"
+        "    setAttribute(k, v) { attrs.set(k, v); },\n"
+        "    removeAttribute(k) { attrs.delete(k); }\n"
+        "  }\n"
+        "};\n"
+        "const listeners = {};\n"
+        "const parentWin = { id: 'host' };\n"
+        "const window = {\n"
+        "  parent: parentWin,\n"
+        "  addEventListener(type, fn) { listeners[type] = fn; }\n"
+        "};\n"
+        f"{apply_m.group(1)}\n"
+        f"{msg_m.group(1)}\n"
+        "const onMsg = listeners.message;\n"
+        "// 1. Untrusted ev.source must be rejected\n"
+        "onMsg({ source: { id: 'other' }, data: "
+        "{ type: 'agpkg-flow-studio:theme', theme: 'dark' } });\n"
+        "const afterUntrusted = state.theme;\n"
+        "// 2. Non-whitelisted theme value must be rejected\n"
+        "onMsg({ source: parentWin, data: { type: 'agpkg-flow-studio:theme', theme: 'neon' } });\n"
+        "const afterInvalid = state.theme;\n"
+        "// 3. Valid parent dark -> light transitions\n"
+        "onMsg({ source: parentWin, data: { type: 'agpkg-flow-studio:theme', theme: 'dark' } });\n"
+        "const darkTheme = state.theme;\n"
+        "const darkAttr = attrs.get('data-theme') || null;\n"
+        "onMsg({ source: parentWin, data: { type: 'agpkg-flow-studio:theme', theme: 'light' } });\n"
+        "const lightTheme = state.theme;\n"
+        "const lightHasAttr = attrs.has('data-theme');\n"
+        "console.log(JSON.stringify({\n"
+        "  afterUntrusted, afterInvalid, darkTheme, darkAttr,\n"
+        "  lightTheme, lightHasAttr, iconUpdates, topoRenders\n"
+        "}));\n"
+    )
+    js_file = tmp_path / "embedded_theme_sync_check.js"
+    js_file.write_text(harness, encoding="utf-8")
+    res = json.loads(subprocess.check_output([node, str(js_file)], text=True))
+    assert res == {
+        "afterUntrusted": "light",
+        "afterInvalid": "light",
+        "darkTheme": "dark",
+        "darkAttr": "dark",
+        "lightTheme": "light",
+        "lightHasAttr": False,
+        "iconUpdates": 2,
+        "topoRenders": 2,
+    }

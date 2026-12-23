@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
@@ -146,8 +148,20 @@ HARNESS_NPM_SPECS: dict[str, dict[str, str]] = {
     "codex": {"package": "@openai/codex", "bin": "codex"},
     "opencode": {"package": "opencode-ai", "bin": "opencode"},
 }
+STANDALONE_HARNESSES: tuple[str, ...] = (*HARNESS_NPM_SPECS.keys(), "agy")
+AGY_INSTALL_SCRIPT_URL = "https://antigravity.google/cli/install.sh"
+_AGY_INSTALL_SCRIPT_MAX_BYTES = 5 * 1024 * 1024
 _NPM_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 _POSIX_DQ_UNSAFE_CHARS = frozenset('"$`\\\n\r\x00')
+
+
+def _standard_user_bin_dirs() -> tuple[Path, ...]:
+    """Trusted user/macOS standard binary directories checked even under minimal GUI PATH."""
+    return (
+        Path.home() / ".local" / "bin",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+    )
 
 
 def has_likely_raw_secret(text: str) -> bool:
@@ -914,45 +928,56 @@ def trusted_search_path(
     trust_workspace_bins: bool = False,
     raw_path: str | None = None,
     fallback_system_path: bool = True,
+    include_standard_bins: bool | None = None,
 ) -> str:
     """Filter PATH to canonical non-symlink directories outside untrusted workspace/cwd trees."""
     source = os.environ.get("PATH", "") if raw_path is None else raw_path
+    append_std = (raw_path is None) if include_standard_bins is None else include_standard_bins
     ws_resolved = workspace_root.resolve() if workspace_root is not None else None
     cwd_resolved = Path.cwd().resolve()
     harnesses_root = get_harnesses_root_dir(agpkg_home).resolve()
     kept: list[str] = []
     seen: set[str] = set()
-    for raw_entry in source.split(os.pathsep):
-        entry = raw_entry.strip()
-        if not entry:
-            continue
-        p = Path(entry).expanduser()
-        if not p.is_absolute():
-            continue
+
+    def _consider_dir(cand_dir: Path) -> None:
+        if not cand_dir.is_absolute():
+            return
         try:
-            resolved = p.resolve()
+            resolved = cand_dir.resolve()
         except OSError:
-            continue
+            return
         resolved_str = str(resolved)
         if resolved_str in seen:
-            continue
+            return
         if resolved.is_relative_to(harnesses_root):
-            if _is_non_symlink_under_root(p, harnesses_root):
+            if _is_non_symlink_under_root(cand_dir, harnesses_root):
                 seen.add(resolved_str)
                 kept.append(resolved_str)
-            continue
-        if not _has_no_symlink_ancestors(p):
-            continue
+            return
+        if not _has_no_symlink_ancestors(cand_dir):
+            return
         if (
             ws_resolved is not None
             and not trust_workspace_bins
             and resolved.is_relative_to(ws_resolved)
         ):
-            continue
+            return
         if not trust_workspace_bins and resolved.is_relative_to(cwd_resolved):
-            continue
+            return
         seen.add(resolved_str)
         kept.append(resolved_str)
+
+    for raw_entry in source.split(os.pathsep):
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        _consider_dir(Path(entry).expanduser())
+
+    if append_std:
+        for std_dir in _standard_user_bin_dirs():
+            if std_dir.is_dir():
+                _consider_dir(std_dir)
+
     if kept:
         return os.pathsep.join(kept)
     if not fallback_system_path:
@@ -1096,9 +1121,9 @@ _BUILTIN_BASE_TEMPLATES: dict[str, dict[str, Any]] = {
         "strong_model": "deepseek-v4-pro",
     },
     "agy": {
-        "argv_template": ["-p", "{prompt}", "--output-format", "json"],
-        "readonly_args": ["--mode", "plan"],
-        "write_args": [],
+        "argv_template": ["-p", "{prompt}", "--model", "{model}", "--output-format", "json"],
+        "readonly_args": ["--mode", "plan", "--sandbox"],
+        "write_args": ["--mode", "accept-edits", "--sandbox"],
         "auth_env_vars": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         "output_format": "json",
         "result_json_path": "response",
@@ -1375,6 +1400,312 @@ def _build_isolated_npm_env(
     return env
 
 
+def _copy_trusted_executable_atomic(src_bin: Path, dst_bin: Path) -> None:
+    if dst_bin.is_symlink():
+        raise AgpkgError(f"Refusing symlinked executable destination: {dst_bin}")
+    if not src_bin.is_file() or not os.access(src_bin, os.X_OK):
+        raise AgpkgError(f"Source binary is not an executable file: {src_bin}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst_bin.name}.", dir=str(dst_bin.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o700)
+        with src_bin.open("rb") as src_fh, os.fdopen(fd, "wb") as dst_fh:
+            shutil.copyfileobj(src_fh, dst_fh)
+            dst_fh.flush()
+            os.fsync(dst_fh.fileno())
+        os.replace(tmp_path, dst_bin)
+        os.chmod(dst_bin, 0o700)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _find_host_agy_binary(
+    resolved_home: Path,
+    *,
+    agy_source_bin: str | Path | None = None,
+) -> Path | None:
+    harnesses_root = get_harnesses_root_dir(resolved_home).resolve()
+    if agy_source_bin is not None:
+        raw_src = str(agy_source_bin).strip()
+        if not raw_src:
+            raise RecipeValidationError("agy_source_bin must not be empty when provided")
+        cand = Path(raw_src).expanduser()
+        if (
+            not is_trusted_executable_path(
+                cand, agpkg_home=resolved_home, trust_workspace_bins=False
+            )
+            or cand.resolve().is_relative_to(harnesses_root)
+        ):
+            raise AgpkgError(f"Refusing untrusted agy executable: {raw_src}")
+        return cand
+
+    search_dirs: list[str] = []
+    seen_dirs: set[str] = set()
+    safe_path = trusted_search_path(
+        agpkg_home=resolved_home,
+        trust_workspace_bins=False,
+        raw_path=None,
+        fallback_system_path=True,
+        include_standard_bins=True,
+    )
+    for part in safe_path.split(os.pathsep):
+        if part and part not in seen_dirs:
+            seen_dirs.add(part)
+            search_dirs.append(part)
+    for std_dir in _standard_user_bin_dirs():
+        if std_dir.is_dir() and _has_no_symlink_ancestors(std_dir):
+            std_str = str(std_dir.resolve())
+            if std_str not in seen_dirs:
+                seen_dirs.add(std_str)
+                search_dirs.append(std_str)
+
+    for d_str in search_dirs:
+        d_path = Path(d_str)
+        if d_path.resolve().is_relative_to(harnesses_root):
+            continue
+        cand = d_path / "agy"
+        if (
+            is_trusted_executable_path(
+                cand, agpkg_home=resolved_home, trust_workspace_bins=False
+            )
+            and not cand.resolve().is_relative_to(harnesses_root)
+        ):
+            return cand
+    return None
+
+
+def _install_agy_from_official_script(
+    pkg_dir: Path,
+    *,
+    home_dir: Path,
+    install_url: str,
+    timeout_s: float,
+    agpkg_home: Path,
+) -> Path:
+    parsed = urllib.parse.urlparse(install_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise AgpkgError(
+            f"Refusing insecure agy installer URL {install_url!r}: expected https://..."
+        )
+    req = urllib.request.Request(
+        install_url,
+        headers={"User-Agent": "agpkg-isolated-installer/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=min(30.0, max(5.0, float(timeout_s)))) as resp:
+            raw_script = resp.read(_AGY_INSTALL_SCRIPT_MAX_BYTES + 1)
+    except OSError as exc:
+        raise AgpkgError(
+            redact_secrets(f"Failed to download official agy installer ({install_url}): {exc}")
+        ) from exc
+    if len(raw_script) > _AGY_INSTALL_SCRIPT_MAX_BYTES or not raw_script.strip():
+        raise AgpkgError("Official agy installer script is empty or exceeds size safety limit")
+
+    fd, tmp_script_name = tempfile.mkstemp(prefix=".agy-install-", suffix=".sh", dir=str(pkg_dir))
+    script_path = Path(tmp_script_name)
+    try:
+        os.fchmod(fd, 0o700)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_script)
+            fh.flush()
+            os.fsync(fh.fileno())
+        env = _build_isolated_npm_env(
+            home_dir=home_dir,
+            npm_cache_dir=pkg_dir,
+            npm_path=Path("/bin/sh"),
+            node_dir=None,
+            agpkg_home=agpkg_home,
+        )
+        proc = subprocess.run(
+            ["/bin/sh", str(script_path), "-d", str(pkg_dir)],
+            cwd=str(pkg_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=max(5.0, float(timeout_s)),
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AgpkgError(f"Official agy installer timed out after {timeout_s}s") from exc
+    except OSError as exc:
+        raise AgpkgError(redact_secrets(f"Failed to run official agy installer: {exc}")) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            script_path.unlink()
+
+    if proc.returncode != 0:
+        err_detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+        tail = "\n".join(err_detail.splitlines()[-8:])
+        raise AgpkgError(redact_secrets(f"Official agy installer failed: {tail}"))
+
+    pkg_bin = pkg_dir / "agy"
+    nested_bin = pkg_dir / "bin" / "agy"
+    if not pkg_bin.exists() and nested_bin.exists():
+        if nested_bin.is_symlink():
+            raise AgpkgError(f"Refusing symlinked agy binary from installer: {nested_bin}")
+        _copy_trusted_executable_atomic(nested_bin, pkg_bin)
+    if pkg_bin.is_symlink() or not _is_exec(pkg_bin):
+        raise AgpkgError(f"Official agy installer did not produce executable {pkg_bin}")
+    os.chmod(pkg_bin, 0o700)
+    return pkg_bin
+
+
+def _probe_wrapper_version(wrapper_path: Path, *, agpkg_home: Path) -> str:
+    probe_env: dict[str, str] = {}
+    for key in _PROBE_SAFE_ENV_KEYS:
+        if key == "PATH":
+            continue
+        val = os.environ.get(key)
+        if val is not None:
+            probe_env[key] = val
+    probe_env["PATH"] = trusted_search_path(
+        agpkg_home=agpkg_home,
+        trust_workspace_bins=False,
+        fallback_system_path=True,
+    )
+    try:
+        proc = subprocess.run(
+            [str(wrapper_path), "--version"],
+            cwd=str(wrapper_path.parent),
+            env=probe_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            shell=False,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise AgpkgError(
+            redact_secrets(f"Failed verifying {wrapper_path} --version: {exc}")
+        ) from exc
+    out = (proc.stdout or proc.stderr or "").strip()
+    if proc.returncode != 0:
+        raise AgpkgError(
+            redact_secrets(
+                f"Isolated launcher {wrapper_path} --version exited with {proc.returncode}: {out}"
+            )
+        )
+    return redact_secrets(out).splitlines()[0] if out else ""
+
+
+def _install_isolated_agy(
+    *,
+    resolved_home: Path,
+    mode: Literal["persistent-local", "ephemeral-run"],
+    force: bool,
+    timeout_s: float,
+    agy_source_bin: str | Path | None = None,
+    agy_install_url: str | None = None,
+) -> dict[str, Any]:
+    root_dir = _ensure_private_dir(get_harnesses_root_dir(resolved_home))
+    harness_dir = _ensure_private_dir(
+        _get_managed_harness_dir("agy", resolved_home), root=root_dir
+    )
+    pkg_dir = _ensure_private_dir(harness_dir / "pkg", root=root_dir)
+    bin_dir = _ensure_private_dir(harness_dir / "bin", root=root_dir)
+    home_dir = _ensure_private_dir(harness_dir / "home", root=root_dir)
+    for xdg_sub in ("config", "cache", "data", "state"):
+        _ensure_private_dir(home_dir / ".xdg" / xdg_sub, root=home_dir)
+
+    pkg_bin = pkg_dir / "agy"
+    wrapper_path = bin_dir / "agy"
+    local_name = "agy-local"
+
+    already_present = (
+        not force
+        and _is_non_symlink_under_root(wrapper_path, root_dir)
+        and _is_exec(wrapper_path)
+        and _is_non_symlink_under_root(pkg_bin, root_dir)
+        and _is_exec(pkg_bin)
+    )
+    if already_present:
+        ver_str = _probe_wrapper_version(wrapper_path, agpkg_home=resolved_home)
+        spec = provision_isolated_harness(
+            local_name,
+            base_harness="agy",
+            binary=str(wrapper_path.resolve()),
+            isolation_mode=mode,
+            force=True,
+            description=f"Standalone isolated agy ({ver_str or 'local'}, {mode})",
+            agpkg_home=resolved_home,
+        )
+        return {
+            "ok": True,
+            "status": "already_installed",
+            "harness": "agy",
+            "custom_harness": spec.name,
+            "package": "antigravity-cli",
+            "version": ver_str,
+            "binary": spec.binary,
+            "pkg_dir": str(pkg_dir),
+            "bin_dir": str(bin_dir),
+            "home_dir": str(home_dir),
+            "isolation_mode": spec.isolation_mode,
+            "agpkg_home": str(resolved_home),
+        }
+
+    host_agy = _find_host_agy_binary(resolved_home, agy_source_bin=agy_source_bin)
+    if host_agy is not None:
+        _copy_trusted_executable_atomic(host_agy, pkg_bin)
+        source_label = "local-copy"
+    else:
+        _install_agy_from_official_script(
+            pkg_dir,
+            home_dir=home_dir,
+            install_url=agy_install_url or AGY_INSTALL_SCRIPT_URL,
+            timeout_s=timeout_s,
+            agpkg_home=resolved_home,
+        )
+        source_label = "official-installer"
+
+    safe_home = _assert_safe_posix_dq(str(home_dir), field_name="agy_home_dir")
+    safe_pkg_bin = _assert_safe_posix_dq(str(pkg_bin), field_name="agy_pkg_bin")
+    # Preserve real user macOS Keychain access (do not clobber HOME in launcher), while
+    # confining AGY config/cache/state strictly inside $AGPKG_HOME/harnesses/agy/home.
+    wrapper_text = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f'export AGY_ISOLATED_HOME="{safe_home}"\n'
+        f'export XDG_CONFIG_HOME="{safe_home}/.xdg/config"\n'
+        f'export XDG_CACHE_HOME="{safe_home}/.xdg/cache"\n'
+        f'export XDG_DATA_HOME="{safe_home}/.xdg/data"\n'
+        f'export XDG_STATE_HOME="{safe_home}/.xdg/state"\n'
+        f'exec "{safe_pkg_bin}" "$@"\n'
+    )
+    _atomic_write_private_executable(wrapper_path, wrapper_text)
+    ver_str = _probe_wrapper_version(wrapper_path, agpkg_home=resolved_home)
+
+    spec = provision_isolated_harness(
+        local_name,
+        base_harness="agy",
+        binary=str(wrapper_path.resolve()),
+        isolation_mode=mode,
+        force=True,
+        description=f"Standalone isolated agy ({ver_str or source_label}, {mode})",
+        agpkg_home=resolved_home,
+    )
+    return {
+        "ok": True,
+        "status": "installed",
+        "harness": "agy",
+        "custom_harness": spec.name,
+        "package": "antigravity-cli",
+        "version": ver_str,
+        "source": source_label,
+        "binary": spec.binary,
+        "pkg_dir": str(pkg_dir),
+        "bin_dir": str(bin_dir),
+        "home_dir": str(home_dir),
+        "isolation_mode": spec.isolation_mode,
+        "agpkg_home": str(resolved_home),
+    }
+
+
 def install_isolated_harness(
     harness_name: str,
     *,
@@ -1384,11 +1715,13 @@ def install_isolated_harness(
     force: bool = False,
     npm_bin: str | Path | None = None,
     timeout_s: float = 300.0,
+    agy_source_bin: str | Path | None = None,
+    agy_install_url: str | None = None,
 ) -> dict[str, Any]:
     """Install a standalone CLI harness into $AGPKG_HOME/harnesses/<name>/{pkg,bin,home}."""
     cleaned = (harness_name or "").strip().lower()
-    if cleaned not in HARNESS_NPM_SPECS:
-        supported = ", ".join(HARNESS_NPM_SPECS)
+    if cleaned not in STANDALONE_HARNESSES:
+        supported = ", ".join(STANDALONE_HARNESSES)
         raise RecipeValidationError(
             f"Unsupported standalone harness {harness_name!r}; expected one of: {supported}"
         )
@@ -1409,6 +1742,21 @@ def install_isolated_harness(
                 f"Invalid package version specifier {version!r}; use a clean semver or tag."
             )
 
+    resolved_home = ensure_agpkg_layout(agpkg_home)
+    if cleaned == "agy":
+        if clean_ver is not None:
+            raise RecipeValidationError(
+                "Passing --version is not supported for standalone `agy` installer."
+            )
+        return _install_isolated_agy(
+            resolved_home=resolved_home,
+            mode=mode,
+            force=force,
+            timeout_s=timeout_s,
+            agy_source_bin=agy_source_bin,
+            agy_install_url=agy_install_url,
+        )
+
     npm_spec = HARNESS_NPM_SPECS[cleaned]
     pkg_name = npm_spec["package"]
     bin_name = npm_spec["bin"]
@@ -1416,7 +1764,6 @@ def install_isolated_harness(
     # prerelease-only packages (e.g. @deepseek-ai/dsh@0.3.0-rc.4) resolve cleanly.
     pkg_spec = f"{pkg_name}@{clean_ver}" if clean_ver else f"{pkg_name}@latest"
 
-    resolved_home = ensure_agpkg_layout(agpkg_home)
     root_dir = _ensure_private_dir(get_harnesses_root_dir(resolved_home))
     harness_dir = _ensure_private_dir(
         _get_managed_harness_dir(cleaned, resolved_home), root=root_dir
@@ -1560,15 +1907,17 @@ def install_all_isolated_harnesses(
     force: bool = False,
     npm_bin: str | Path | None = None,
     timeout_s: float = 300.0,
+    agy_source_bin: str | Path | None = None,
+    agy_install_url: str | None = None,
 ) -> dict[str, Any]:
-    """Install all supported standalone harnesses (`dsh`, `claude`, `codex`, `opencode`)."""
+    """Install all supported standalone harnesses (`dsh`, `claude`, `codex`, `opencode`, `agy`)."""
     resolved_home = ensure_agpkg_layout(agpkg_home)
     installed: list[str] = []
     already_installed: list[str] = []
     failed: list[dict[str, str]] = []
     entries: list[dict[str, Any]] = []
 
-    for h_name in HARNESS_NPM_SPECS:
+    for h_name in STANDALONE_HARNESSES:
         try:
             res = install_isolated_harness(
                 h_name,
@@ -1577,6 +1926,8 @@ def install_all_isolated_harnesses(
                 force=force,
                 npm_bin=npm_bin,
                 timeout_s=timeout_s,
+                agy_source_bin=agy_source_bin if h_name == "agy" else None,
+                agy_install_url=agy_install_url if h_name == "agy" else None,
             )
             entries.append(res)
             if res.get("status") == "already_installed":

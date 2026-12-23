@@ -987,13 +987,30 @@ def test_standalone_harness_npm_install_and_priority_routing(
         encoding="utf-8",
     )
     mock_npm.chmod(0o755)
+    # Mock `agy` inside fake_host_home/.local/bin to verify minimal PATH=/usr/bin:/bin discovery.
+    local_bin_dir = fake_host_home / ".local" / "bin"
+    local_bin_dir.mkdir(parents=True)
+    host_agy_mock = local_bin_dir / "agy"
+    host_agy_mock.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "if '--version' in sys.argv[1:]:\n"
+        "    print('1.6.3')\n"
+        "else:\n"
+        "    iso = os.environ.get('AGY_ISOLATED_HOME', '')\n"
+        "    print(json.dumps({'response': json.dumps({'iso': iso})}))\n",
+        encoding="utf-8",
+    )
+    host_agy_mock.chmod(0o755)
     monkeypatch.setenv("PATH", f"{toolchain}{os.pathsep}{nvm_bin}{os.pathsep}/usr/bin:/bin")
 
     # Reject unsupported harness or unsafe version specifier.
     with pytest.raises(RecipeValidationError):
-        install_isolated_harness("agy", agpkg_home=agpkg_home, npm_bin=mock_npm)
+        install_isolated_harness("bogus-harness", agpkg_home=agpkg_home, npm_bin=mock_npm)
     with pytest.raises(RecipeValidationError):
         install_isolated_harness("claude", agpkg_home=agpkg_home, version="--bad", npm_bin=mock_npm)
+    with pytest.raises(RecipeValidationError):
+        install_isolated_harness("agy", agpkg_home=agpkg_home, version="1.0.0")
 
     res = install_isolated_harness("claude", agpkg_home=agpkg_home, npm_bin=mock_npm)
     assert res["ok"] is True
@@ -1102,11 +1119,39 @@ def test_standalone_harness_npm_install_and_priority_routing(
         str(nvm_bin.resolve())
     )
 
-    # Batch install covers remaining 3 harnesses (`dsh`, `codex`, `opencode`).
+    # Batch install covers remaining 4 harnesses (`dsh`, `codex`, `opencode`, `agy`).
     batch = install_all_isolated_harnesses(agpkg_home=agpkg_home, npm_bin=mock_npm)
     assert batch["ok"] is True
     assert batch["already_installed"] == ["claude"]
-    assert batch["installed"] == ["dsh", "codex", "opencode"]
+    assert batch["installed"] == ["dsh", "codex", "opencode", "agy"]
+
+    # Verify standalone `agy` isolation (`pkg/agy`, `bin/agy`, `agy-local`, and 1.6.3 args).
+    agy_pkg_bin = resolved_home / "harnesses" / "agy" / "pkg" / "agy"
+    agy_wrapper = resolved_home / "harnesses" / "agy" / "bin" / "agy"
+    agy_home = resolved_home / "harnesses" / "agy" / "home"
+    assert agy_pkg_bin.is_file() and not agy_pkg_bin.is_symlink()
+    assert stat.S_IMODE(agy_pkg_bin.stat().st_mode) == 0o700
+    assert agy_wrapper.is_file() and not agy_wrapper.is_symlink()
+    assert stat.S_IMODE(agy_wrapper.stat().st_mode) == 0o700
+    agy_wrap_text = agy_wrapper.read_text(encoding="utf-8")
+    assert f'AGY_ISOLATED_HOME="{agy_home}"' in agy_wrap_text
+    assert f'XDG_CONFIG_HOME="{agy_home}/.xdg/config"' in agy_wrap_text
+    assert f'XDG_CACHE_HOME="{agy_home}/.xdg/cache"' in agy_wrap_text
+    # Real user HOME is not overwritten inside launcher so macOS Keychain stays intact.
+    assert "export HOME=" not in agy_wrap_text
+    agy_ver = _sub.run([str(agy_wrapper), "--version"], capture_output=True, text=True, check=True)
+    assert agy_ver.stdout.strip() == "1.6.3"
+
+    from agpkg.harnesses import get_custom_harness
+
+    agy_spec = get_custom_harness("agy-local", agpkg_home=agpkg_home)
+    assert agy_spec is not None
+    assert agy_spec.binary == str(agy_wrapper.resolve())
+    assert agy_spec.readonly_args == ["--mode", "plan", "--sandbox"]
+    assert agy_spec.write_args == ["--mode", "accept-edits", "--sandbox"]
+    detected_after = detect_installed_harnesses(agpkg_home=agpkg_home)
+    assert detected_after["agy"]["isolated_binary"] is True
+    assert detected_after["agy-local"]["isolated_binary"] is True
 
     # Symlink attack inside bin/ is refused cleanly.
     sym_dir = resolved_home / "harnesses" / "codex" / "bin" / "codex"
@@ -1115,3 +1160,91 @@ def test_standalone_harness_npm_install_and_priority_routing(
     assert resolve_managed_isolated_binary("codex", agpkg_home=agpkg_home) is None
     with pytest.raises(AgpkgError, match="symlink"):
         install_isolated_harness("codex", agpkg_home=agpkg_home, force=True, npm_bin=mock_npm)
+
+
+def test_agy_minimal_path_discovery_and_official_installer_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import os
+    import subprocess
+    import urllib.request
+
+    from agpkg.errors import AgpkgError
+    from agpkg.harnesses import (
+        AGY_INSTALL_SCRIPT_URL,
+        install_isolated_harness,
+        trusted_search_path,
+    )
+    from agpkg.quickstart import detect_installed_harnesses
+
+    # 1) Minimal macOS GUI PATH=/usr/bin:/bin discovers `~/.local/bin/agy`.
+    host_home = tmp_path / "gui-home"
+    local_bin = host_home / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    local_agy = local_bin / "agy"
+    local_agy.write_text("#!/bin/sh\necho 1.6.3\n", encoding="utf-8")
+    local_agy.chmod(0o755)
+
+    monkeypatch.setenv("HOME", str(host_home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    agpkg_home = tmp_path / "agpkg-gui"
+    resolved_path = trusted_search_path(agpkg_home=agpkg_home, raw_path=None)
+    assert str(local_bin.resolve()) in resolved_path.split(os.pathsep)
+
+    detected = detect_installed_harnesses(agpkg_home=agpkg_home)
+    assert detected["agy"]["available"] is True
+    assert detected["agy"]["binary"] == str(local_agy.resolve())
+    assert detected["agy"]["isolated_binary"] is False
+
+    # 2) When no host `agy` exists, fallback downloads & runs official install script safely.
+    empty_home = tmp_path / "empty-home"
+    empty_home.mkdir()
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    agpkg_dl = tmp_path / "agpkg-download"
+
+    with pytest.raises(AgpkgError, match="insecure agy installer URL"):
+        install_isolated_harness(
+            "agy",
+            agpkg_home=agpkg_dl,
+            agy_install_url="http://insecure.example/install.sh",
+        )
+
+    installer_payload = (
+        b"#!/bin/sh\n"
+        b"set -eu\n"
+        b"target=''\n"
+        b"while [ $# -gt 0 ]; do\n"
+        b"  if [ \"$1\" = '-d' ]; then shift; target=\"$1\"; fi\n"
+        b"  shift\n"
+        b"done\n"
+        b"mkdir -p \"$target\"\n"
+        b"cat > \"$target/agy\" <<'EOF'\n"
+        b"#!/bin/sh\n"
+        b"if [ \"${1:-}\" = '--version' ]; then echo '1.6.3'; "
+        b"else echo '{\"response\":\"ok\"}'; fi\n"
+        b"EOF\n"
+        b"chmod 700 \"$target/agy\"\n"
+    )
+
+    seen_urls: list[str] = []
+
+    def _fake_urlopen(req: urllib.request.Request, timeout: float = 30.0) -> io.BytesIO:
+        seen_urls.append(req.full_url)
+        return io.BytesIO(installer_payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    dl_res = install_isolated_harness("agy", agpkg_home=agpkg_dl)
+    assert seen_urls == [AGY_INSTALL_SCRIPT_URL]
+    assert dl_res["ok"] is True
+    assert dl_res["status"] == "installed"
+    assert dl_res["source"] == "official-installer"
+    assert dl_res["version"] == "1.6.3"
+
+    out = subprocess.run(
+        [dl_res["binary"], "--version"], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == "1.6.3"
+    assert install_isolated_harness("agy", agpkg_home=agpkg_dl)["status"] == "already_installed"
