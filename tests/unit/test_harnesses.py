@@ -1248,3 +1248,115 @@ def test_agy_minimal_path_discovery_and_official_installer_fallback(
     )
     assert out.stdout.strip() == "1.6.3"
     assert install_isolated_harness("agy", agpkg_home=agpkg_dl)["status"] == "already_installed"
+
+
+def test_npm_isolated_wrappers_self_isolate_env_and_respect_overrides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    from agpkg.harnesses import install_all_isolated_harnesses
+
+    agpkg_home = tmp_path / "DeepStudio Home" / "agpkg"
+    fake_host_home = tmp_path / "host-home"
+    fake_host_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_host_home))
+
+    toolchain = tmp_path / "mock-toolchain"
+    toolchain.mkdir()
+    (toolchain / "node").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (toolchain / "node").chmod(0o755)
+    (toolchain / "agy").write_text("#!/bin/sh\necho 1.6.3\n", encoding="utf-8")
+    (toolchain / "agy").chmod(0o755)
+    mock_npm = toolchain / "npm"
+    mock_npm.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "prefix = pathlib.Path(args[args.index('--prefix') + 1])\n"
+        "pkg = args[-1]\n"
+        "base = pkg.rsplit('@', 1)[0] if '@' in pkg[1:] else pkg\n"
+        "bname = {\n"
+        "    '@deepseek-ai/dsh': 'dsh',\n"
+        "    '@anthropic-ai/claude-code': 'claude',\n"
+        "    '@openai/codex': 'codex',\n"
+        "    'opencode-ai': 'opencode',\n"
+        "}[base]\n"
+        "dot_bin = prefix / 'node_modules' / '.bin'\n"
+        "dot_bin.mkdir(parents=True, exist_ok=True)\n"
+        "exe = dot_bin / bname\n"
+        "exe.write_text(\n"
+        f"    f'#!{sys.executable}\\n'\n"
+        "    'import json, os\\n'\n"
+        "    'keys = [\"XDG_CONFIG_HOME\", \"XDG_DATA_HOME\", \"XDG_CACHE_HOME\", '\n"
+        "    '\"XDG_STATE_HOME\", \"DSH_HOME\", \"DSH_AGENTS_HOME\", '\n"
+        "    '\"CLAUDE_CONFIG_DIR\", \"CODEX_HOME\", \"HOME\"]\\n'\n"
+        "    'print(json.dumps({k: os.environ.get(k, \"\") for k in keys}))\\n',\n"
+        "    encoding='utf-8',\n"
+        ")\n"
+        "exe.chmod(0o755)\n",
+        encoding="utf-8",
+    )
+    mock_npm.chmod(0o755)
+
+    monkeypatch.setenv("PATH", f"{toolchain}{os.pathsep}/usr/bin:/bin")
+    batch = install_all_isolated_harnesses(agpkg_home=agpkg_home, npm_bin=mock_npm)
+    assert batch["ok"] is True
+
+    resolved_home = agpkg_home.resolve()
+    clean_base_env = {"PATH": "/usr/bin:/bin", "HOME": str(fake_host_home)}
+
+    expected_specific = {
+        "dsh": {"DSH_HOME": ".dsh", "DSH_AGENTS_HOME": ".agents"},
+        "claude": {"CLAUDE_CONFIG_DIR": ".claude"},
+        "codex": {"CODEX_HOME": ".codex"},
+        "opencode": {},
+    }
+    for h_name, extra_vars in expected_specific.items():
+        wrapper = resolved_home / "harnesses" / h_name / "bin" / h_name
+        h_home = resolved_home / "harnesses" / h_name / "home"
+        proc = subprocess.run(
+            [str(wrapper)],
+            env=clean_base_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        seen = json.loads(proc.stdout)
+        assert seen["HOME"] == str(fake_host_home)
+        for xdg_k, xdg_rel in (
+            ("XDG_CONFIG_HOME", ".xdg/config"),
+            ("XDG_DATA_HOME", ".xdg/data"),
+            ("XDG_CACHE_HOME", ".xdg/cache"),
+            ("XDG_STATE_HOME", ".xdg/state"),
+        ):
+            assert seen[xdg_k] == str(h_home / xdg_rel)
+            assert stat.S_IMODE((h_home / xdg_rel).stat().st_mode) == 0o700
+        for env_k, rel_sub in extra_vars.items():
+            assert seen[env_k] == str(h_home / rel_sub)
+            assert stat.S_IMODE((h_home / rel_sub).stat().st_mode) == 0o700
+
+    # Explicit overrides (e.g. from `agpkg run`) win over wrapper defaults.
+    override_dir = str(tmp_path / "per-run-override")
+    claude_wrapper = resolved_home / "harnesses" / "claude" / "bin" / "claude"
+    proc_ov = subprocess.run(
+        [str(claude_wrapper)],
+        env={
+            **clean_base_env,
+            "CLAUDE_CONFIG_DIR": f"{override_dir}/claude",
+            "XDG_CONFIG_HOME": f"{override_dir}/xdg-cfg",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    seen_ov = json.loads(proc_ov.stdout)
+    assert seen_ov["CLAUDE_CONFIG_DIR"] == f"{override_dir}/claude"
+    assert seen_ov["XDG_CONFIG_HOME"] == f"{override_dir}/xdg-cfg"
+    assert seen_ov["XDG_DATA_HOME"] == str(
+        resolved_home / "harnesses" / "claude" / "home" / ".xdg" / "data"
+    )

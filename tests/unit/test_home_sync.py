@@ -404,3 +404,74 @@ def test_import_agpkg_home_migrates_isolated_agy_without_home_secrets(tmp_path: 
     proc = subprocess.run([str(tgt_bin), "--version"], capture_output=True, text=True, check=True)
     expected_tgt_home = str(tgt_home.resolve() / "harnesses" / "agy" / "home")
     assert proc.stdout.strip() == f"1.6.3:{expected_tgt_home}"
+
+
+def test_import_agpkg_home_rewrites_npm_self_isolated_wrappers_with_spaces(
+    tmp_path: Path,
+) -> None:
+    import sys
+
+    from agpkg.harnesses import _write_isolated_npm_wrapper
+
+    src_home = tmp_path / "src-standalone"
+    tgt_home = tmp_path / "Application Support" / "ResearchAllinOne" / "agpkg"
+
+    for h_name in ("dsh", "claude", "codex", "opencode"):
+        h_dir = src_home / "harnesses" / h_name
+        pkg_dot_bin = h_dir / "pkg" / "node_modules" / ".bin"
+        bin_dir = h_dir / "bin"
+        home_dir = h_dir / "home"
+        for d in (pkg_dot_bin, bin_dir, home_dir):
+            d.mkdir(parents=True, mode=0o700)
+            os.chmod(d, 0o700)
+        cli_bin = pkg_dot_bin / h_name
+        cli_bin.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os\n"
+            "keys = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', "
+            "'DSH_HOME', 'DSH_AGENTS_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']\n"
+            "print(json.dumps({k: os.environ.get(k, '') for k in keys}))\n",
+            encoding="utf-8",
+        )
+        os.chmod(cli_bin, 0o700)
+        _write_isolated_npm_wrapper(
+            bin_dir / h_name,
+            harness_name=h_name,
+            home_dir=home_dir,
+            installed_cli=cli_bin,
+            node_dir=None,
+        )
+        (home_dir / "stale-token.json").write_text('{"tok":"sk-secret"}', encoding="utf-8")
+
+    res = import_agpkg_home(src_home, tgt_home, include=("harnesses",))
+    assert res["ok"] is True
+    assert set(res["imported"]["harnesses"]) == {"dsh", "claude", "codex", "opencode"}
+
+    shutil.rmtree(src_home)
+    resolved_tgt = tgt_home.resolve()
+    clean_env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "empty-home")}
+
+    for h_name, req_map in (
+        ("dsh", {"DSH_HOME": ".dsh", "DSH_AGENTS_HOME": ".agents"}),
+        ("claude", {"CLAUDE_CONFIG_DIR": ".claude"}),
+        ("codex", {"CODEX_HOME": ".codex"}),
+        ("opencode", {}),
+    ):
+        tgt_wrapper = resolved_tgt / "harnesses" / h_name / "bin" / h_name
+        tgt_h_home = resolved_tgt / "harnesses" / h_name / "home"
+        assert not (tgt_h_home / "stale-token.json").exists()
+        assert str(src_home) not in tgt_wrapper.read_text(encoding="utf-8")
+        proc = subprocess.run(
+            [str(tgt_wrapper)],
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        seen = json.loads(proc.stdout)
+        assert seen["XDG_CONFIG_HOME"] == str(tgt_h_home / ".xdg" / "config")
+        assert seen["XDG_DATA_HOME"] == str(tgt_h_home / ".xdg" / "data")
+        assert seen["XDG_CACHE_HOME"] == str(tgt_h_home / ".xdg" / "cache")
+        assert seen["XDG_STATE_HOME"] == str(tgt_h_home / ".xdg" / "state")
+        for env_k, rel_sub in req_map.items():
+            assert seen[env_k] == str(tgt_h_home / rel_sub)

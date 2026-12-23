@@ -1272,10 +1272,68 @@ def provision_isolated_harness(
     return register_custom_harness(spec_payload, force=force, agpkg_home=agpkg_home)
 
 
-def _assert_safe_posix_dq(value: str, *, field_name: str, reject_colon: bool = False) -> str:
-    if any(ch in _POSIX_DQ_UNSAFE_CHARS for ch in value) or (reject_colon and ":" in value):
+def _assert_safe_posix_dq(
+    value: str,
+    *,
+    field_name: str,
+    reject_colon: bool = False,
+    reject_braces: bool = False,
+) -> str:
+    if (
+        any(ch in _POSIX_DQ_UNSAFE_CHARS for ch in value)
+        or (reject_colon and ":" in value)
+        or (reject_braces and ("{" in value or "}" in value))
+    ):
         raise AgpkgError(f"Unsupported unsafe character in {field_name}: {value!r}")
     return value
+
+
+_NPM_WRAPPER_HOME_DEFAULTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "dsh": (("DSH_HOME", ".dsh"), ("DSH_AGENTS_HOME", ".agents")),
+    "claude": (("CLAUDE_CONFIG_DIR", ".claude"),),
+    "codex": (("CODEX_HOME", ".codex"),),
+    "opencode": (),
+}
+_XDG_WRAPPER_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("XDG_CONFIG_HOME", ".xdg/config"),
+    ("XDG_DATA_HOME", ".xdg/data"),
+    ("XDG_CACHE_HOME", ".xdg/cache"),
+    ("XDG_STATE_HOME", ".xdg/state"),
+)
+
+
+def _write_isolated_npm_wrapper(
+    wrapper_path: Path,
+    *,
+    harness_name: str,
+    home_dir: Path,
+    installed_cli: Path,
+    node_dir: Path | None,
+) -> None:
+    """Write a 0700 POSIX launcher that self-isolates config/state dirs when run directly."""
+    safe_home = _assert_safe_posix_dq(
+        str(home_dir), field_name="harness_home_dir", reject_braces=True
+    )
+    safe_cli = _assert_safe_posix_dq(str(installed_cli), field_name="installed_cli")
+
+    env_pairs = _XDG_WRAPPER_DEFAULTS + _NPM_WRAPPER_HOME_DEFAULTS.get(harness_name, ())
+    env_lines: list[str] = []
+    for env_var, rel_sub in env_pairs:
+        _ensure_private_dir(home_dir / rel_sub, root=home_dir)
+        env_lines.append(f': "${{{env_var}:={safe_home}/{rel_sub}}}"')
+        env_lines.append(f"export {env_var}")
+
+    if node_dir is not None:
+        safe_node_dir = _assert_safe_posix_dq(
+            str(node_dir), field_name="node_dir", reject_colon=True
+        )
+        env_lines.append(f'PATH="{safe_node_dir}:${{PATH:-}}"')
+        env_lines.append("export PATH")
+
+    # Double-quoted paths ensure cross-home prefix rewriting into macOS paths with spaces
+    # (e.g. ~/Library/Application Support/ResearchAllinOne/agpkg) stays valid.
+    wrapper_text = "#!/bin/sh\nset -eu\n" + "\n".join(env_lines) + f'\nexec "{safe_cli}" "$@"\n'
+    _atomic_write_private_executable(wrapper_path, wrapper_text)
 
 
 def _atomic_write_private_executable(path: Path, text: str) -> None:
@@ -1859,22 +1917,13 @@ def install_isolated_harness(
             f"Refusing installed binary escaping {node_modules_root}: {installed_cli}"
         )
 
-    _assert_safe_posix_dq(str(installed_cli), field_name="installed_cli")
-    path_export = ""
-    if node_dir is not None:
-        safe_node_dir = _assert_safe_posix_dq(
-            str(node_dir), field_name="node_dir", reject_colon=True
-        )
-        path_export = f'PATH="{safe_node_dir}:${{PATH:-}}"\nexport PATH\n'
-    # Keep double quotes around the literal `$AGPKG_HOME/harnesses/...` path so cross-home
-    # prefix rewriting into paths with spaces (e.g. macOS Application Support) stays valid.
-    wrapper_text = (
-        "#!/bin/sh\n"
-        "set -eu\n"
-        f"{path_export}"
-        f'exec "{installed_cli}" "$@"\n'
+    _write_isolated_npm_wrapper(
+        wrapper_path,
+        harness_name=cleaned,
+        home_dir=home_dir,
+        installed_cli=installed_cli,
+        node_dir=node_dir,
     )
-    _atomic_write_private_executable(wrapper_path, wrapper_text)
 
     spec = provision_isolated_harness(
         local_name,
