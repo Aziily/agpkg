@@ -1000,7 +1000,7 @@ def test_standalone_harness_npm_install_and_priority_routing(
     assert res["status"] == "installed"
     assert res["harness"] == "claude"
     assert res["custom_harness"] == "claude-local"
-    assert res["package"] == "@anthropic-ai/claude-code"
+    assert res["package"] == "@anthropic-ai/claude-code@latest"
 
     resolved_home = agpkg_home.resolve()
     h_dir = resolved_home / "harnesses" / "claude"
@@ -1016,9 +1016,12 @@ def test_standalone_harness_npm_install_and_priority_routing(
     assert str(toolchain) in wrapper_text
     assert f'"{h_dir / "pkg" / "node_modules" / ".bin" / "claude"}"' in wrapper_text
     assert res["binary"] == str(wrapper.resolve())
+    assert res["package"] == "@anthropic-ai/claude-code@latest"
     assert resolve_managed_isolated_binary("claude", agpkg_home=agpkg_home) == wrapper.resolve()
 
     # Idempotent repeat skips npm invocation.
+    first_call_args = json.loads(npm_calls_log.read_text(encoding="utf-8").splitlines()[0])
+    assert first_call_args[-1] == "@anthropic-ai/claude-code@latest"
     call_count_before = len(npm_calls_log.read_text(encoding="utf-8").splitlines())
     res_again = install_isolated_harness("claude", agpkg_home=agpkg_home, npm_bin=mock_npm)
     assert res_again["status"] == "already_installed"

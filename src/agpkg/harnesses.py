@@ -1412,7 +1412,9 @@ def install_isolated_harness(
     npm_spec = HARNESS_NPM_SPECS[cleaned]
     pkg_name = npm_spec["package"]
     bin_name = npm_spec["bin"]
-    pkg_spec = f"{pkg_name}@{clean_ver}" if clean_ver else pkg_name
+    # Always pass an explicit dist-tag (@latest) when no version is pinned so
+    # prerelease-only packages (e.g. @deepseek-ai/dsh@0.3.0-rc.4) resolve cleanly.
+    pkg_spec = f"{pkg_name}@{clean_ver}" if clean_ver else f"{pkg_name}@latest"
 
     resolved_home = ensure_agpkg_layout(agpkg_home)
     root_dir = _ensure_private_dir(get_harnesses_root_dir(resolved_home))
